@@ -101,8 +101,10 @@ right-hand side; named references such as `$left` and midrule actions are also
 supported. An omitted action returns the first value, or `nil` for an empty rule.
 Strings, comments, regular expressions and Ruby instance variables are preserved.
 Dollar-prefixed names in executable action code are reserved for grammar
-references, including inside Ruby interpolation. Typed references, bracketed
-references, `$0`, and special Ruby globals are not supported.
+references, including inside Ruby interpolation. Use `$[part-name]` for a
+bracketed label. `$:1` and `$:[part-name]` give the same negative offsets
+from the top of the parser's value stack as in Lrama. Typed references,
+`$0`, `$:$`, and special Ruby globals are unsupported.
 
 Unexpected input raises the generated class's `ParseError`, exposing `token` and
 `state`. Exceptions from token enumeration and semantic actions propagate to the
@@ -253,11 +255,26 @@ retain Lrama's default semantic actions; they do not automatically build arrays.
 Unresolved conflicts fail generation unless the shift/reduce count matches
 `%expect`; reduce/reduce conflicts always fail.
 
-Locations, typed values/`%union`, `%code`, prologues, epilogues, parse/lex parameters,
-initial actions, hooks, printers, destructors and error recovery are not implemented.
-The generator rejects these features rather than dropping their behavior.
+The Ruby backend rejects grammar locations, typed values/`%union`, C code
+sections, printers, destructors and error-recovery directives.
 Use plain Ruby values in actions; C actions are not translated into Ruby.
 A Ruby action scanner handles semantic action tokens; Bison is not required.
+
+### Ruby parser hooks and parameters
+
+- `%parse-param { context }` adds a positional argument after the token
+  input. Its name is available in Ruby actions and `%initial-action`, and
+  its value is passed as the final argument to the parser hooks.
+- `%lex-param { input }` takes the next positional argument. With this
+  directive, supply a callable as the first argument to `parse`. It receives
+  the lex parameter and returns an enumerable of token pairs. When both
+  declarations use the same name, `parse` takes one shared argument.
+- `%initial-action { ... }` runs Ruby code before token enumeration begins.
+- `%after-shift method_name`, `%before-reduce method_name` and
+  `%after-reduce method_name` call Ruby methods on the parser instance.
+  Reduction hooks receive the length of the right-hand side before any
+  parse parameter. Define the methods in `%code ruby { ... }` or in a
+  subclass of the generated parser.
 
 ### Inspecting a C grammar
 
