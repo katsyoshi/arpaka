@@ -38,28 +38,6 @@ module Lrama
 
       private
 
-      def conflict_message(states, filename, expected)
-        lines = ["#{filename}: Unresolved conflicts: #{states.sr_conflicts_count} shift/reduce, " \
-          "#{states.rr_conflicts_count} reduce/reduce (expected #{expected} shift/reduce, 0 reduce/reduce)"]
-        states.states.each do |state|
-          state.conflicts.each do |conflict|
-            symbols = conflict.symbols.map(&:display_name).join(", ")
-            description = if conflict.type == :shift_reduce
-              "shift to state #{conflict.shift.to_state.id} or #{describe_reduction(conflict.reduce)}"
-            else
-              "#{describe_reduction(conflict.reduce1)} or #{describe_reduction(conflict.reduce2)}"
-            end
-            lines << "  State #{state.id} on #{symbols}: #{description}"
-          end
-        end
-        lines.join("\n")
-      end
-
-      def describe_reduction(reduction)
-        rule = reduction.item.rule
-        "reduce rule #{rule.id} (line #{rule.lineno}: #{rule.display_name})"
-      end
-
       def translate_action(rule)
         code = rule.token_code.s_value.dup
         position = rule.position_in_original_rule_rhs || rule.rhs.length
@@ -114,6 +92,28 @@ module Lrama
           unsupported << "error recovery rules"
         end
         raise Error, "Not supported by the Ruby backend yet: #{unsupported.join(', ')}" unless unsupported.empty?
+      end
+
+      def conflict_message(states, filename, expected)
+        lines = ["#{filename}: Unresolved conflicts: #{states.sr_conflicts_count} shift/reduce, " \
+          "#{states.rr_conflicts_count} reduce/reduce (expected #{expected} shift/reduce, 0 reduce/reduce)"]
+        states.states.each do |state|
+          state.conflicts.each do |conflict|
+            symbols = conflict.symbols.map(&:display_name).join(", ")
+            description = if conflict.type == :shift_reduce
+              "shift to state #{conflict.shift.to_state.id} or #{describe_reduction(conflict.reduce)}"
+            else
+              "#{describe_reduction(conflict.reduce1)} or #{describe_reduction(conflict.reduce2)}"
+            end
+            lines << "  State #{state.id} on #{symbols}: #{description}"
+          end
+        end
+        lines.join("\n")
+      end
+
+      def describe_reduction(reduction)
+        rule = reduction.item.rule
+        "reduce rule #{rule.id} (line #{rule.lineno}: #{rule.display_name})"
       end
     end
   end
