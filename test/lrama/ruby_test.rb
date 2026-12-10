@@ -207,6 +207,61 @@ class Lrama::RubyTest < Test::Unit::TestCase
     end
   end
 
+  test "bracketed references and stack indexes work in midrule and final actions" do
+    grammar = <<~'YACC'
+      %token ITEM
+      %%
+      start[out]: ITEM[part-one] { $$ = [$[part-one], $:[part-one]] }[mid]
+        ITEM[last] { $[out] = [$mid, $[last], $:mid, $:3] };
+    YACC
+    assert_equal([[3, -1], 8, -2, -1], compile(grammar).new.parse([[:ITEM, 3], [:ITEM, 8]]))
+  end
+
+  test "Ruby parser hooks receive the parse parameter and the lexer receives its own parameter" do
+    grammar = <<~'YACC'
+      %token ITEM
+      %parse-param { events }
+      %lex-param { input }
+      %initial-action { events << :initial }
+      %after-shift shifted
+      %before-reduce reducing
+      %after-reduce reduced
+      %code ruby {
+        def shifted(events)
+          events << [:shifted, lookahead_token]
+        end
+        def reducing(length, events)
+          events << [:reducing, length]
+        end
+        def reduced(length, events)
+          events << [:reduced, length]
+        end
+      }
+      %%
+      start: ITEM { events << :action; $$ = $1 };
+    YACC
+    parser = compile(grammar).new
+    events = []
+    lexer = ->(value) { events << :lex; [[:ITEM, value]] }
+    assert_equal(42, parser.parse(lexer, events, 42))
+    assert_equal([:initial, :lex, [:shifted, :ITEM], [:reducing, 1], :action, [:reduced, 1]], events.take(6))
+    assert_raise(ArgumentError) { parser.parse(lexer, events) }
+  end
+
+  test "lexer and actions can share a single parameter" do
+    grammar = <<~'YACC'
+      %token ITEM
+      %parse-param { context }
+      %lex-param { context }
+      %%
+      start: ITEM { $$ = context.fetch(:value) + $1 };
+    YACC
+    parser = compile(grammar).new
+    lexer = ->(context) { [[:ITEM, context.fetch(:value)]] }
+    assert_equal(6, parser.parse(lexer, { value: 3 }))
+    assert_equal(14, parser.parse(lexer, { value: 7 }))
+  end
+
   test "token and action exceptions are propagated" do
     parser = compile("%token NUMBER\n%%\nstart: NUMBER { raise 'action failure' };").new
     assert_equal("action failure", assert_raise(RuntimeError) { parser.parse([[:NUMBER, 1]]) }.message)

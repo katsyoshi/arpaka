@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "lrama"
+require "ripper"
 require_relative "parser_emitter"
 
 module Lrama
@@ -33,16 +34,50 @@ module Lrama
           "    when #{rule.id + 1}\n#{translate_action(rule)}\n"
         end.join
         ParserEmitter.new.emit(class_name: class_name, context: context, tokens: tokens,
-          actions: actions, recognizer: recognizer)
+          actions: actions, recognizer: recognizer, configuration: recognizer ? {} : configuration(grammar))
       end
 
       private
+
+      def configuration(grammar)
+        initial_action = grammar.initial_action&.token_code
+        if initial_action && !initial_action.references.empty?
+          raise Error, "%initial-action cannot refer to grammar symbols"
+        end
+        {
+          parse_param: parameter_name(grammar.parse_param, "%parse-param", reserved: %w[rule values length yyval]),
+          lex_param: parameter_name(grammar.lex_param, "%lex-param"),
+          hooks: {
+            after_shift: grammar.after_shift&.s_value,
+            before_reduce: grammar.before_reduce&.s_value,
+            after_reduce: grammar.after_reduce&.s_value
+          }.compact,
+          initial_action: initial_action&.s_value,
+          class_code: grammar.percent_codes.map(&:code).join("\n")
+        }
+      end
+
+      def parameter_name(declaration, directive, reserved: [])
+        return unless declaration
+
+        name = declaration.strip
+        if reserved.include?(name)
+          raise Error, "#{directive} parameter #{name.inspect} is reserved by the Ruby action runtime"
+        end
+        unless /\A[a-z_][a-zA-Z_0-9]*\z/.match?(name) && Ripper.sexp("def parameter(#{name}); end")
+          raise Error, "#{directive} requires a Ruby parameter name, such as { context }"
+        end
+        name
+      end
 
       def translate_action(rule)
         code = rule.token_code.s_value.dup
         position = rule.position_in_original_rule_rhs || rule.rhs.length
         rule.token_code.references.reverse_each do |reference|
-          replacement = if reference.name == "$"
+          replacement = if reference.type == :index
+            raise Error, "$:$ is not supported" if reference.name == "$"
+            "(#{reference.index - position - 1})"
+          elsif reference.name == "$"
             "yyval"
           else
             "values[#{reference.index - position - 1}]"
@@ -74,13 +109,10 @@ module Lrama
         unsupported = []
         unsupported << "%locations" if grammar.locations
         unsupported << "%union" if grammar.union
-        unsupported << "%code" unless grammar.percent_codes.empty?
+        unsupported << "%code (expected %code ruby)" if grammar.percent_codes.any? { |section| section.name != "ruby" }
         unsupported << "prologue" unless grammar.aux.prologue.to_s.strip.empty?
         unsupported << "epilogue" unless grammar.aux.epilogue.to_s.strip.empty?
         {
-          "%parse-param" => grammar.parse_param, "%lex-param" => grammar.lex_param,
-          "%initial-action" => grammar.initial_action, "%after-shift" => grammar.after_shift,
-          "%before-reduce" => grammar.before_reduce, "%after-reduce" => grammar.after_reduce,
           "%after-shift-error-token" => grammar.after_shift_error_token,
           "%after-pop-stack" => grammar.after_pop_stack
         }.each { |name, value| unsupported << name if value }

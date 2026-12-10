@@ -24,7 +24,7 @@ module Lrama
           else
             { name: reference.name }
           end
-          Grammar::Reference.new(type: :dollar, **attributes,
+          Grammar::Reference.new(type: reference.type, **attributes,
             first_column: reference.first_column, last_column: reference.last_column)
         end
       rescue ActionScanner::Error => error

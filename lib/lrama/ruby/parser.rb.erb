@@ -9,6 +9,12 @@ require "zlib"
 # Supply pre-tokenized input; acceptance returns true. No error recovery.
 <% end -%>
 class <%= class_name %>
+<% parse_param = configuration[:parse_param]
+   lex_param = configuration[:lex_param]
+   parameters = [parse_param, lex_param].compact.uniq
+   action_signature = parse_param ? ", #{parse_param}" : ""
+   action_argument = parse_param ? ", parameters.fetch(0)" : ""
+   hooks = configuration.fetch(:hooks, {}) -%>
 <% if compressed_tables -%>
   def self.__decode_table(encoded, length)
     bytes = Zlib::Inflate.inflate(encoded.unpack1("m0")).bytes
@@ -47,9 +53,13 @@ class <%= class_name %>
 
   # tokens yields [token name or numeric ID, semantic value] pairs.
   # Exhaustion is EOF; [0, nil] can also terminate the stream explicitly.
-  def parse(tokens)
+  def parse(tokens<%= ", *parameters" unless parameters.empty? %>)
+<% unless parameters.empty? -%>
+    unless parameters.length == <%= parameters.length %>
+      raise ArgumentError, "Expected parser parameters <%= parameters.join(", ") %>"
+    end
+<% end -%>
     @parse_trace = []
-    input = tokens.to_enum
     states = [0]
     values = []
     lookahead = nil
@@ -58,6 +68,14 @@ class <%= class_name %>
     @lookahead_token = nil
     @lookahead_value = nil
     @lookahead_state = nil
+<% if configuration[:initial_action] -%>
+    __run_initial_action(<%= "parameters.fetch(0)" if parse_param %>)
+<% end -%>
+<% if lex_param -%>
+    input = tokens.call(parameters.fetch(<%= parameters.index(lex_param) %>)).to_enum
+<% else -%>
+    input = tokens.to_enum
+<% end -%>
 
     while true
       state = states.last
@@ -99,6 +117,9 @@ class <%= class_name %>
         @lexical_context&.parser_shift(token, value, state, action)
         states << action
         values << value
+<% if hooks[:after_shift] -%>
+        __send__(<%= hooks.fetch(:after_shift).to_sym.inspect %><%= action_argument %>)
+<% end -%>
         lookahead = nil
         @lookahead_token = nil
         @lookahead_value = nil
@@ -113,7 +134,10 @@ class <%= class_name %>
       length = YYR2[rule]
       @parse_trace << [:reduce, rule, state].freeze
       @lexical_context&.parser_reduce(rule, state)
-      result = reduce(rule, values, length)
+<% if hooks[:before_reduce] -%>
+      __send__(<%= hooks.fetch(:before_reduce).to_sym.inspect %>, length<%= action_argument %>)
+<% end -%>
+      result = reduce(rule, values, length<%= action_argument %>)
       states.pop(length)
       values.pop(length)
       lhs = YYR1[rule] - YYNTOKENS
@@ -125,12 +149,21 @@ class <%= class_name %>
       end
       states << next_state
       values << result
+<% if hooks[:after_reduce] -%>
+      __send__(<%= hooks.fetch(:after_reduce).to_sym.inspect %>, length<%= action_argument %>)
+<% end -%>
     end
   end
 
   private
 
-  def reduce(rule, values, length)
+<% if configuration[:initial_action] -%>
+  def __run_initial_action(<%= parse_param %>)
+<%= configuration.fetch(:initial_action) %>
+  end
+
+<% end -%>
+  def reduce(rule, values, length<%= action_signature %>)
     yyval = length.zero? ? nil : values[-length]
 <% unless actions.empty? -%>
     case rule
@@ -150,4 +183,8 @@ class <%= class_name %>
   YYNTOKENS = <%= context.yyntokens %>
   YYPACT_NINF = <%= context.yypact_ninf %>
   YYTABLE_NINF = <%= context.yytable_ninf %>
+<% unless configuration[:class_code].to_s.empty? -%>
+
+<%= configuration.fetch(:class_code) %>
+<% end -%>
 end

@@ -7,7 +7,7 @@ module Lrama
     # A Ruby source lexer used for action boundary detection and references.
     # All positions are bytes in the original source; literals are never decoded.
     class ActionScanner
-      Reference = Data.define(:name, :number, :first_column, :last_column, :short_interpolation)
+      Reference = Data.define(:type, :name, :number, :first_column, :last_column, :short_interpolation)
       Result = Data.define(:end_offset, :references)
       Heredoc = Data.define(:delimiter, :indent, :interpolate, :offset)
       class Error < StandardError; end
@@ -196,17 +196,18 @@ module Lrama
       def reference(short: false)
         offset = @scanner.pos
         @global_variable_start = offset
-        value = @scanner.scan(/\$(?:\$|[0-9]+|[a-zA-Z_][a-zA-Z0-9_]*)/)
-        unless value
+        unless @scanner.scan(/\$(:?)(\$|[0-9]+|[a-zA-Z_][a-zA-Z0-9_]*|\[([a-zA-Z_.][a-zA-Z0-9_.-]*)\])/)
           return scan_global_variable unless @strict_references
           fail_at("Unsupported semantic reference", offset)
         end
-        if value.match?(/\A\$0/) || @scanner.check(/[a-zA-Z_0-9\x80-\xff]/n)
+        prefix, component, bracketed = @scanner.captures
+        if component.start_with?("0") || (!bracketed && @scanner.check(/[a-zA-Z_0-9\x80-\xff]/n))
           return scan_global_variable unless @strict_references
           fail_at("Unsupported semantic reference", offset)
         end
-        number = value.match?(/\A\$[0-9]+\z/) ? value.delete_prefix("$").to_i : nil
-        @references << Reference.new(number ? nil : value.delete_prefix("$"), number,
+        number = component.match?(/\A[0-9]+\z/) ? component.to_i : nil
+        type = prefix.empty? ? :dollar : :index
+        @references << Reference.new(type, number ? nil : (bracketed || component), number,
           offset, @scanner.pos, short)
       end
 

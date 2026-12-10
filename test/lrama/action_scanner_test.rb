@@ -136,7 +136,7 @@ class ActionScannerTest < Test::Unit::TestCase
   end
 
   test "unsupported references fail in code and interpolation only" do
-    %w[$0 $01 $& $~ $? $! $-w $<int>1 $[name] $1name $:].each do |ref|
+    %w[$0 $01 $& $~ $? $! $-w $<int>1 $1name $:].each do |ref|
       assert_raise(Scanner::Error, ref) { scan(ref + " }", action: true) }
       assert_raise(Scanner::Error, ref) { scan('"#{' + ref + '}" }', action: true) }
       assert_empty(scan("'#{ref}'").references)
