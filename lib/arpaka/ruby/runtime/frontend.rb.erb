@@ -52,7 +52,8 @@ def self.parse_tokens(tokens, lexical_context: nil, source_encoding: Encoding::U
   builder.instance_variable_set(:@source_encoding, source_encoding)
   parser.instance_variable_set(:@builder, builder)
   parser.lexical_context = lexical_context
-  result = parser.parse(tokens, locations: locations)
+  parser.location_tracker = locations
+  result = parser.parse(tokens)
 <% if ast_type == :structured -%>
   [result, builder.modifier_nodes]
 <% else -%>

@@ -256,7 +256,7 @@ class StructuredAstTest < Test::Unit::TestCase
       class_name: "GeneratedStructured", ast_type: "structured")
     assert_include(source, "class GeneratedStructured")
     assert_include(source, "module AST\n  Source = Data.define")
-    assert_include(source, "AST.project(detailed_ast, filename: filename, modifier_nodes: modifier_nodes)")
+    assert_include(source, "def self.parse_with_locations(source, filename:")
   end
 
   test "CLI emits a standalone structured frontend" do
