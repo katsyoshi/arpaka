@@ -47,7 +47,7 @@ class <%= class_name %>
 
   # tokens yields [token name or numeric ID, semantic value] pairs.
   # Exhaustion is EOF; [0, nil] can also terminate the stream explicitly.
-  def parse(tokens)
+  def parse(tokens, locations: nil)
     @parse_trace = []
     input = tokens.to_enum
     states = [0]
@@ -97,6 +97,7 @@ class <%= class_name %>
       elsif action.positive?
         @parse_trace << [:shift, token, state, action].freeze
         @lexical_context&.parser_shift(token, value, state, action)
+        locations&.shift
         states << action
         values << value
         lookahead = nil
@@ -114,6 +115,7 @@ class <%= class_name %>
       @parse_trace << [:reduce, rule, state].freeze
       @lexical_context&.parser_reduce(rule, state)
       result = reduce(rule, values, length)
+      locations&.reduce(length, result)
       states.pop(length)
       values.pop(length)
       lhs = YYR1[rule] - YYNTOKENS

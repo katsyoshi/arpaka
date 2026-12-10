@@ -228,7 +228,8 @@ The generic `Lrama::Ruby.generate` and `Lrama::Ruby.compile` APIs are unchanged.
 This is not a complete Ruby frontend. Existing support includes literals,
 assignments, calls, collections and portions of control flow and definitions.
 Some constructs parse without preserving all their semantics in the current
-AST, and nodes do not have source locations. Known unported rules raise
+AST. Use `parse_with_locations` to look up source ranges for parsed nodes.
+Known unported rules raise
 `MyRubyParser::UnsupportedSyntax`, exposing `rule` and upstream `line`.
 Syntax errors raise `MyRubyParser::ParseError`, exposing `token` and `state`.
 Lexer failures raise `MyRubyParser::LexerError` with filename, line and byte

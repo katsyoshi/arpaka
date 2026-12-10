@@ -190,7 +190,7 @@ end
 class Lexer
   Error = LexerError
 
-  attr_reader :context, :source_encoding
+  attr_reader :context, :filename, :source_encoding, :token_offsets
 
   KEYWORDS = {
     "class" => :keyword_class, "module" => :keyword_module,
@@ -225,7 +225,8 @@ class Lexer
     "=>" => :tASSOC, "->" => :tLAMBDA, "[]" => :tAREF, "[]=" => :tASET
   }.freeze
 
-  def initialize(source, filename: "(ruby)", initial_line: 1)
+  def initialize(source, filename: "(ruby)", initial_line: 1, track_offsets: false)
+    @track_offsets = track_offsets
     unless source.is_a?(String)
       raise ArgumentError, "source must be a String"
     end
@@ -277,6 +278,7 @@ class Lexer
       token = next_token
       yield token if token
     end
+    @token_offsets = [@index, @index] if @track_offsets
     yield [0, nil]
   end
 
@@ -308,6 +310,7 @@ class Lexer
   end
 
   def next_token
+    @token_offsets = nil
     if @pending.empty? && @heredoc_queue.any?
       load_queued_heredoc
     elsif @pending.empty? && @deferred_suffix
@@ -325,6 +328,7 @@ class Lexer
     unless @pending.empty?
       value = @pending.shift
       return next_token if value[0] == "\n" && newline_ignored?
+      @token_offsets = value[2] if @track_offsets
       @previous_previous = @previous
       @previous = value[0]
       @previous_value = value[1]
@@ -337,7 +341,7 @@ class Lexer
       @context.command_start = command_start_after(value[0])
       update_block_context(value[0])
       @context.remember_state(value[0])
-      return value
+      return value.length == 2 ? value : value.take(2)
     end
     skip_space_and_comments
     return nil if eof?
@@ -353,6 +357,7 @@ class Lexer
         ["\n", nil]
       elsif @class_superclass && next_word_is_terminator?
         @class_superclass = false
+        @token_offsets = [start, @index] if @track_offsets
         return [";", nil]
       else
         @class_superclass = false
@@ -386,6 +391,7 @@ class Lexer
     else
       operator_or_punctuation(start)
     end
+    @token_offsets = [start, @index] if @track_offsets && value
     @previous_previous = @previous
     @previous = value && value[0]
     @previous_value = value && value[1]
@@ -984,15 +990,7 @@ class Lexer
       elsif value == 35 && byte(1) == 123
         tokens << [:tSTRING_CONTENT, content] unless content.empty?
         content = source_string
-        advance(2)
-        expression_line = @line
-        expression = read_interpolation_source(start)
-        inner = self.class.new(expression, filename: @filename, initial_line: expression_line).each.to_a
-        inner.pop if inner.last == [0, nil]
-        inner.map! { |token| token.first == "\n" ? [";", nil] : token }
-        tokens << [:tSTRING_DBEG, nil]
-        tokens.concat(inner)
-        tokens << [:tSTRING_DEND, nil]
+        tokens.concat(braced_interpolation_tokens(start))
       elsif value == 35 && (length = shorthand_interpolation_length)
         tokens << [:tSTRING_CONTENT, content] unless content.empty?
         content = source_string
@@ -1241,15 +1239,7 @@ class Lexer
         tokens << [:tSTRING_CONTENT, result.dup.force_encoding(@source_encoding)] unless result.empty?
         result = +""
         interpolated = true
-        advance(2)
-        expression_line = @line
-        expression = read_interpolation_source(start)
-        inner = self.class.new(expression, filename: @filename, initial_line: expression_line).each.to_a
-        inner.pop if inner.last == [0, nil]
-        inner.map! { |token| token.first == "\n" ? [";", nil] : token }
-        tokens << [:tSTRING_DBEG, nil]
-        tokens.concat(inner)
-        tokens << [:tSTRING_DEND, nil]
+        tokens.concat(braced_interpolation_tokens(start))
       elsif value == 35 && (length = shorthand_interpolation_length)
         tokens << [:tSTRING_CONTENT, result.dup.force_encoding(@source_encoding)] unless result.empty?
         result = +""
@@ -1373,15 +1363,7 @@ class Lexer
       elsif value == 35 && interpolate && byte(1) == 123
         flush_content.call
         word_started = true
-        advance(2)
-        expression_line = @line
-        expression = read_interpolation_source(start)
-        inner = self.class.new(expression, filename: @filename, initial_line: expression_line).each.to_a
-        inner.pop if inner.last == [0, nil]
-        inner.map! { |token| token.first == "\n" ? [";", nil] : token }
-        tokens << [:tSTRING_DBEG, nil]
-        tokens.concat(inner)
-        tokens << [:tSTRING_DEND, nil]
+        tokens.concat(braced_interpolation_tokens(start))
       elsif interpolate && (length = shorthand_interpolation_length)
         flush_content.call
         word_started = true
@@ -1435,15 +1417,7 @@ class Lexer
       elsif value == 35 && byte(1) == 123
         tokens << [:tSTRING_CONTENT, result] unless result.empty?
         result = source_string
-        advance(2)
-        expression_line = @line
-        expression = read_interpolation_source(start)
-        inner = self.class.new(expression, filename: @filename, initial_line: expression_line).each.to_a
-        inner.pop if inner.last == [0, nil]
-        inner.map! { |token| token.first == "\n" ? [";", nil] : token }
-        tokens << [:tSTRING_DBEG, nil]
-        tokens.concat(inner)
-        tokens << [:tSTRING_DEND, nil]
+        tokens.concat(braced_interpolation_tokens(start))
       elsif (length = shorthand_interpolation_length)
         tokens << [:tSTRING_CONTENT, result] unless result.empty?
         result = source_string
@@ -1497,13 +1471,37 @@ class Lexer
     tokens
   end
 
+  def braced_interpolation_tokens(start)
+    advance(2)
+    offset = @index
+    line = @line
+    expression = read_interpolation_source(start)
+    tokens = interpolated_expression_tokens(expression, offset, line)
+    tokens.each { |token| token[0] = ";" if token[0] == "\n" }
+    [[:tSTRING_DBEG, nil], *tokens, [:tSTRING_DEND, nil]]
+  end
+
   def shorthand_interpolation_tokens(start, length)
-    expression_line = @line
-    expression = @source.byteslice(@index + 1, length).force_encoding(Encoding::UTF_8)
+    offset = @index + 1
+    line = @line
+    expression = @source.byteslice(offset, length).force_encoding(Encoding::UTF_8)
     advance(length + 1)
-    inner = self.class.new(expression, filename: @filename, initial_line: expression_line).each.to_a
-    inner.pop if inner.last == [0, nil]
-    [[:tSTRING_DBEG, nil], *inner, [:tSTRING_DEND, nil]]
+    tokens = interpolated_expression_tokens(expression, offset, line)
+    [[:tSTRING_DBEG, nil], *tokens, [:tSTRING_DEND, nil]]
+  end
+
+  def interpolated_expression_tokens(expression, offset, line)
+    lexer = self.class.new(expression, filename: @filename, initial_line: line, track_offsets: @track_offsets)
+    tokens = []
+    lexer.each do |token|
+      next if token[0] == 0
+
+      if @track_offsets && lexer.token_offsets
+        token = [*token, lexer.token_offsets.map { |position| offset + position }]
+      end
+      tokens << token
+    end
+    tokens
   end
 
   def shorthand_interpolation_length

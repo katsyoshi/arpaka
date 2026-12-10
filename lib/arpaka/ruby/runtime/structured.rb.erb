@@ -4,46 +4,46 @@ module AST
   Module = Data.define(:name, :children)
   Method = Data.define(:name, :kind, :receiver, :children)
 
-  def self.project(detailed_ast, filename:, modifier_nodes: nil)
-    Source.new(filename, definitions_in(detailed_ast, modifier_nodes: modifier_nodes).freeze)
+  def self.project(detailed_ast, filename:, modifier_nodes: nil, locations: nil)
+    Source.new(filename, definitions_in(detailed_ast, modifier_nodes: modifier_nodes, locations: locations).freeze)
   end
 
-  def self.definitions_in(value, modifier_nodes:, method_kind: :instance, receiver: nil)
+  def self.definitions_in(value, modifier_nodes:, locations:, method_kind: :instance, receiver: nil)
     case value
     when Array
       value.flat_map do |item|
-        definitions_in(item, modifier_nodes: modifier_nodes,
+        definitions_in(item, modifier_nodes: modifier_nodes, locations: locations,
           method_kind: method_kind, receiver: receiver)
       end
     when AST::ClassDef
-      definitions_in([value.name, value.superclass], modifier_nodes: modifier_nodes,
+      definitions_in([value.name, value.superclass], modifier_nodes: modifier_nodes, locations: locations,
         method_kind: method_kind, receiver: receiver) +
-        [Class.new(static_name(value.name), static_name(value.superclass),
-          definitions_in(value.body, modifier_nodes: modifier_nodes).freeze)]
+        [located(value, locations, Class.new(static_name(value.name), static_name(value.superclass),
+          definitions_in(value.body, modifier_nodes: modifier_nodes, locations: locations).freeze))]
     when AST::ModuleDef
-      definitions_in(value.name, modifier_nodes: modifier_nodes,
+      definitions_in(value.name, modifier_nodes: modifier_nodes, locations: locations,
         method_kind: method_kind, receiver: receiver) +
-        [Module.new(static_name(value.name),
-          definitions_in(value.body, modifier_nodes: modifier_nodes).freeze)]
+        [located(value, locations, Module.new(static_name(value.name),
+          definitions_in(value.body, modifier_nodes: modifier_nodes, locations: locations).freeze))]
     when AST::Def
-      children = definitions_in(value.arguments, modifier_nodes: modifier_nodes,
+      children = definitions_in(value.arguments, modifier_nodes: modifier_nodes, locations: locations,
         method_kind: method_kind, receiver: receiver) +
-        definitions_in(value.body, modifier_nodes: modifier_nodes,
+        definitions_in(value.body, modifier_nodes: modifier_nodes, locations: locations,
           method_kind: method_kind, receiver: receiver)
-      [Method.new(value.name, method_kind, receiver, children.freeze)]
+      [located(value, locations, Method.new(value.name, method_kind, receiver, children.freeze))]
     when AST::SingletonMethodDef
-      header = definitions_in(value.receiver, modifier_nodes: modifier_nodes,
+      header = definitions_in(value.receiver, modifier_nodes: modifier_nodes, locations: locations,
         method_kind: method_kind, receiver: receiver)
-      children = definitions_in(value.arguments, modifier_nodes: modifier_nodes,
+      children = definitions_in(value.arguments, modifier_nodes: modifier_nodes, locations: locations,
         method_kind: method_kind, receiver: receiver) +
-        definitions_in(value.body, modifier_nodes: modifier_nodes,
+        definitions_in(value.body, modifier_nodes: modifier_nodes, locations: locations,
           method_kind: method_kind, receiver: receiver)
-      header + [Method.new(value.name, :singleton, receiver_name(value.receiver),
-        children.freeze)]
+      header + [located(value, locations, Method.new(value.name, :singleton, receiver_name(value.receiver),
+        children.freeze))]
     when AST::SingletonClassDef
-      definitions_in(value.receiver, modifier_nodes: modifier_nodes,
+      definitions_in(value.receiver, modifier_nodes: modifier_nodes, locations: locations,
         method_kind: method_kind, receiver: receiver) +
-        definitions_in(value.body, modifier_nodes: modifier_nodes,
+        definitions_in(value.body, modifier_nodes: modifier_nodes, locations: locations,
           method_kind: :singleton, receiver: receiver_name(value.receiver))
     when AST::If
       members = if modifier_nodes&.key?(value)
@@ -52,7 +52,7 @@ module AST
         [value.condition, value.then_body, value.else_body]
       end
       members.flat_map do |member|
-        definitions_in(member, modifier_nodes: modifier_nodes,
+        definitions_in(member, modifier_nodes: modifier_nodes, locations: locations,
           method_kind: method_kind, receiver: receiver)
       end
     when AST::Loop
@@ -62,19 +62,24 @@ module AST
         [value.condition, value.body]
       end
       members.flat_map do |member|
-        definitions_in(member, modifier_nodes: modifier_nodes,
+        definitions_in(member, modifier_nodes: modifier_nodes, locations: locations,
           method_kind: method_kind, receiver: receiver)
       end
     else
       return [] unless ast_node?(value)
 
       value.members.flat_map do |member|
-        definitions_in(value.public_send(member), modifier_nodes: modifier_nodes,
+        definitions_in(value.public_send(member), modifier_nodes: modifier_nodes, locations: locations,
           method_kind: method_kind, receiver: receiver)
       end
     end
   end
   private_class_method :definitions_in
+
+  def self.located(original, locations, projected)
+    locations ? locations.copy(original, projected) : projected
+  end
+  private_class_method :located
 
   def self.ast_node?(value)
     value.is_a?(Data) && value.class.name&.start_with?("#{AST.name}::")

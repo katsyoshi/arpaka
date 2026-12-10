@@ -1,11 +1,13 @@
 class Error < StandardError; end
 
 class ParseError < Error
-  attr_reader :token, :state
+  attr_reader :token, :state, :location
 
-  def initialize(error)
+  def initialize(error, location = nil)
     @token, @state = error.token, error.state
-    super(error.message)
+    @location = location
+    prefix = location && "#{location.filename}:#{location.start_line}:#{location.start_column}: "
+    super("#{prefix}#{error.message}")
   end
 end
 
@@ -22,29 +24,42 @@ class LexerError < Error; end
 
 def self.parse(source, filename: "(ruby)")
   lexer = Lexer.new(source, filename: filename)
-  result = parse_tokens(lexer.each, lexical_context: lexer.context, source_encoding: lexer.source_encoding)
+  parse_source(lexer)
+end
+
+def self.parse_with_locations(source, filename: "(ruby)")
+  lexer = Lexer.new(source, filename: filename, track_offsets: true)
+  locations = LocationIndex.new(lexer, source, filename)
+  ast = parse_source(lexer, locations: locations)
+  locations.finish(ast)
+end
+
+def self.parse_source(lexer, locations: nil)
+  result = parse_tokens(lexer.each, lexical_context: lexer.context, source_encoding: lexer.source_encoding,
+    locations: locations)
 <% if ast_type == :structured -%>
   detailed_ast, modifier_nodes = result
-  AST.project(detailed_ast, filename: filename, modifier_nodes: modifier_nodes)
+  AST.project(detailed_ast, filename: lexer.filename, modifier_nodes: modifier_nodes, locations: locations)
 <% else -%>
   result
 <% end -%>
 end
+private_class_method :parse_source
 
-def self.parse_tokens(tokens, lexical_context: nil, source_encoding: Encoding::UTF_8.name)
+def self.parse_tokens(tokens, lexical_context: nil, source_encoding: Encoding::UTF_8.name, locations: nil)
   parser = Parser.new
-  builder = Builder.new
+  builder = Builder.new(locations: locations)
   builder.instance_variable_set(:@source_encoding, source_encoding)
   parser.instance_variable_set(:@builder, builder)
   parser.lexical_context = lexical_context
-  result = parser.parse(tokens)
+  result = parser.parse(tokens, locations: locations)
 <% if ast_type == :structured -%>
   [result, builder.modifier_nodes]
 <% else -%>
   result
 <% end -%>
 rescue Parser::ParseError => error
-  raise ParseError.new(error)
+  raise ParseError.new(error, locations&.token_location)
 end
 private_class_method :parse_tokens
 private_constant :Parser

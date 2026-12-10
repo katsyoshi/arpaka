@@ -1,0 +1,82 @@
+Location = Data.define(:filename, :start_offset, :end_offset,
+  :start_line, :start_column, :end_line, :end_column)
+
+LocatedAST = Data.define(:ast, :locations) do
+  def location(node = ast)
+    locations[node]
+  end
+end
+
+class LocationIndex
+  def initialize(lexer, source, filename)
+    @lexer = lexer
+    @filename = filename.to_s.dup.freeze
+    @length = source.bytesize
+    @line_starts = [0]
+    source.each_byte.with_index do |byte, offset|
+      @line_starts << offset + 1 if byte == 10
+    end
+    @stack = []
+    @ranges = {}.compare_by_identity
+  end
+
+  def shift
+    @stack << @lexer.token_offsets
+  end
+
+  def reduce(length, result)
+    offsets = @stack.pop(length).compact
+    range = unless offsets.empty?
+      [offsets.map(&:first).min, offsets.map(&:last).max]
+    end
+    @stack << range
+    if range && result.is_a?(Data) && result.class.name&.start_with?("#{AST.name}::")
+      @ranges[result] ||= range
+    end
+  end
+
+  def copy(original, replacement)
+    @ranges[replacement] = @ranges[original] if @ranges[original]
+    replacement
+  end
+
+  def token_location
+    offsets = @lexer.token_offsets
+    location(*offsets) if offsets
+  end
+
+  def finish(ast)
+    @ranges[ast] = [0, @length]
+    locations = {}.compare_by_identity
+    visit(ast, locations)
+    LocatedAST.new(ast, locations.freeze)
+  end
+
+  private
+
+  def visit(value, locations)
+    case value
+    when Array
+      value.each { |item| visit(item, locations) }
+    when Data
+      return if locations.key?(value)
+      return unless value.class.name&.start_with?("#{AST.name}::")
+
+      range = @ranges[value]
+      locations[value] = range && location(*range)
+      value.members.each { |member| visit(value.public_send(member), locations) }
+    end
+  end
+
+  def location(start_offset, end_offset)
+    start_line, start_column = position(start_offset)
+    end_line, end_column = position(end_offset)
+    Location.new(@filename, start_offset, end_offset, start_line, start_column, end_line, end_column)
+  end
+
+  def position(offset)
+    line = @line_starts.bsearch_index { |start| start > offset } || @line_starts.length
+    [line, offset - @line_starts.fetch(line - 1)]
+  end
+end
+private_constant :LocationIndex
