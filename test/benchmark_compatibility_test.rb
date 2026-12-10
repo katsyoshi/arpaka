@@ -9,6 +9,30 @@ require_relative "generated_frontend_helper"
 require_relative "../benchmark/compatibility"
 
 class BenchmarkCompatibilityTest < Test::Unit::TestCase
+  def test_source_ranges_match_rubyvm
+    assignment_source = "雪 = \"値\"\n"
+    assignment = GeneratedRubyFrontend.parse_with_locations(assignment_source)
+    vm_assignment = RubyVM::AbstractSyntaxTree.parse(assignment_source).children.fetch(2)
+    assignment_node = assignment.ast.statements.fetch(0)
+
+    method_source = "def answer\n  42\nend\n"
+    method = GeneratedRubyFrontend.parse_with_locations(method_source)
+    vm_method = RubyVM::AbstractSyntaxTree.parse(method_source).children.fetch(2)
+
+    [
+      ["assignment", vm_assignment, assignment.location(assignment_node)],
+      ["string literal", vm_assignment.children.fetch(1), assignment.location(assignment_node.value)],
+      ["method definition", vm_method, method.location(method.ast.statements.fetch(0))]
+    ].each do |label, expected, actual|
+      assert_not_nil(actual, label)
+      assert_equal(
+        [expected.first_lineno, expected.first_column, expected.last_lineno, expected.last_column],
+        [actual.start_line, actual.start_column, actual.end_line, actual.end_column],
+        label
+      )
+    end
+  end
+
   def test_source_encoding_comment_applies_to_string_literals
     source = "# encoding: US-ASCII\n[\"abstract_unit\", \"\\xFC\"]"
     normalizer = Compatibility::Normalizer.new
