@@ -217,8 +217,6 @@ language equivalence. AST nodes currently do not have source locations.
 
 Important limitations include:
 
-- `%W` and `%I` have incomplete Action mappings; interpolated forms currently
-  raise a lexer error instead of producing a flattened AST.
 - Some constructs parse while losing semantic details, including known losses
   around block parameters and qualified constant paths.
 - Unsupported upstream grammar rules raise `UnsupportedSyntax`.
