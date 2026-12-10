@@ -19,6 +19,8 @@ class ArpakaRubyEscapeTest < Test::Unit::TestCase
       "%q{a\\nb}",
       "%q{a\\}b}",
       "%q(a\\(b)",
+      "%q)a(b)",
+      "%Q)a(b)",
       '"雪\\é"'
     ].each do |source|
       expected = rubyvm_string(source)
@@ -29,7 +31,7 @@ class ArpakaRubyEscapeTest < Test::Unit::TestCase
   end
 
   test "empty quoted strings retain UTF-8 encoding" do
-    ["''", '""', "%q{}"].each do |source|
+    ["''", '""', "%q{}", "%Q{}"].each do |source|
       actual = parse(source).statements.fetch(0).value
       assert_equal("".b, actual.b, source)
       assert_equal(Encoding::UTF_8, actual.encoding, source)
@@ -67,7 +69,11 @@ class ArpakaRubyEscapeTest < Test::Unit::TestCase
       "%w[a\\ b c]",
       "%w[a\\\\b]",
       "%w[e,hi 愛媛県]",
-      "%i[a\\ b c]"
+      "%w)a(b)",
+      "%i[a\\ b c]",
+      "%w[a\\\nb c]",
+      "%W[a\\\nb c]",
+      "%I[a\\\nb c]"
     ].each do |source|
       expected = rubyvm_words(source)
       actual = parse(source).statements.fetch(0).elements.map do |element|
@@ -95,6 +101,24 @@ class ArpakaRubyEscapeTest < Test::Unit::TestCase
     assert_equal(["pre", AST::BareCall.new(:name), "post"],
       symbols.elements.fetch(0).parts)
     assert_equal(:plain, symbols.elements.fetch(1))
+  end
+
+  test "percent literals support shorthand variable interpolation" do
+    instance_variable = parse('"#@name"').statements.fetch(0).parts.fetch(0)
+    global_variable = parse('"#$name"').statements.fetch(0).parts.fetch(0)
+
+    string = parse('%Q[pre#@name]').statements.fetch(0)
+    assert_equal(["pre", instance_variable], string.parts)
+
+    words = parse('%W[pre#@name plain]').statements.fetch(0)
+    assert_equal(["pre", instance_variable], words.elements.fetch(0).parts)
+    assert_equal("plain", words.elements.fetch(1).value)
+
+    symbols = parse('%I[pre#$name plain]').statements.fetch(0)
+    assert_equal(["pre", global_variable], symbols.elements.fetch(0).parts)
+    assert_equal(:plain, symbols.elements.fetch(1))
+
+    assert_equal('#@name', parse('%w[#@name]').statements.fetch(0).elements.fetch(0).value)
   end
 
   test "percent regular expressions preserve regexp and delimiter escapes" do

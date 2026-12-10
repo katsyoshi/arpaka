@@ -1060,6 +1060,13 @@ class Lexer
     fail!("unterminated escape", start) if eof?
     value = byte
     escaped = escaped_character
+    if mode == :word || mode == :word_double
+      if value == 13 && byte == 10
+        advance
+        return "\n"
+      end
+      return "\n" if value == 10
+    end
     case mode
     when :single
       return escaped if value == 92 || value == quote
@@ -1074,7 +1081,7 @@ class Lexer
         return escaped
       end
       "\\" + escaped
-    when :double
+    when :double, :word_double
       double_quoted_escape(value, escaped, start, quote: quote, delimiters: delimiters)
     else
       fail!("unsupported escape mode", start)
@@ -1315,7 +1322,7 @@ class Lexer
     interpolate = [81, 87, 73, 114, 120, 88].include?(kind)
     word_literal = [119, 87, 105, 73].include?(kind)
     content = if word_literal
-      read_word_delimited(closing, delimiter, start, interpolate: [87, 73].include?(kind), symbols: [105, 73].include?(kind))
+      read_word_delimited(closing, delimiter, start, interpolate: interpolate)
     elsif interpolate
       mode = kind == 114 ? :regexp : :double
       read_interpolated_delimited(closing, start, mode: mode, delimiters: [closing, delimiter])
@@ -1337,16 +1344,17 @@ class Lexer
     [token, nil]
   end
 
-  def read_word_delimited(closing, opening, start, interpolate:, symbols:)
+  def read_word_delimited(closing, opening, start, interpolate:)
     tokens = [[" ", nil]]
-    content = +""
+    content = source_string
     word_started = false
     depth = 0
-    paired_opening = { 41 => 40, 93 => 91, 125 => 123, 62 => 60 }.fetch(closing, -1)
+    paired_opening = opening unless opening == closing
+    mode = interpolate ? :word_double : :word
     flush_content = lambda do
       unless content.empty?
         tokens << [:tSTRING_CONTENT, content]
-        content = +""
+        content = source_string
       end
     end
     flush_word = lambda do
@@ -1360,8 +1368,7 @@ class Lexer
     until eof?
       value = byte
       if value == 92
-        content << escape_sequence(start, mode: interpolate ? :double : :word,
-          delimiters: [closing, opening])
+        content << escape_sequence(start, mode: mode, delimiters: [closing, opening])
         word_started = true
       elsif value == 35 && interpolate && byte(1) == 123
         flush_content.call
@@ -1375,6 +1382,10 @@ class Lexer
         tokens << [:tSTRING_DBEG, nil]
         tokens.concat(inner)
         tokens << [:tSTRING_DEND, nil]
+      elsif interpolate && (length = shorthand_interpolation_length)
+        flush_content.call
+        word_started = true
+        tokens.concat(shorthand_interpolation_tokens(start, length))
       elsif value == closing && depth.zero?
         flush_word.call
         advance
@@ -1392,20 +1403,19 @@ class Lexer
     fail!("unterminated percent literal", start)
   end
 
-  def read_delimited(closing, start, mode:, delimiters: [], interpolate: false)
-    result = +""
+  def read_delimited(closing, start, mode:, delimiters:)
+    result = source_string
     depth = 0
+    opening = delimiters.last unless delimiters.last == closing
     until eof?
       value = byte
       if value == 92
         result << escape_sequence(start, mode: mode, delimiters: delimiters)
-      elsif value == 35 && interpolate && byte(1) == 123
-        fail!("string interpolation cannot be represented by the AST", start)
       elsif value == closing && depth.zero?
         advance
         return result
       else
-        depth += 1 if value == ({ 41 => 40, 93 => 91, 125 => 123, 62 => 60 }.fetch(closing, -1))
+        depth += 1 if value == opening
         depth -= 1 if value == closing && depth.positive?
         append_source_character(result)
       end
@@ -1413,26 +1423,31 @@ class Lexer
     fail!("unterminated percent literal", start)
   end
 
-  def read_interpolated_delimited(closing, start, mode:, delimiters: [])
-    result = +""
+  def read_interpolated_delimited(closing, start, mode:, delimiters:)
+    result = source_string
     tokens = []
     depth = 0
-    opening = { 41 => 40, 93 => 91, 125 => 123, 62 => 60 }.fetch(closing, -1)
+    opening = delimiters.last unless delimiters.last == closing
     until eof?
       value = byte
       if value == 92
         result << escape_sequence(start, mode: mode, delimiters: delimiters)
       elsif value == 35 && byte(1) == 123
         tokens << [:tSTRING_CONTENT, result] unless result.empty?
-        result = +""
+        result = source_string
         advance(2)
+        expression_line = @line
         expression = read_interpolation_source(start)
-        inner = self.class.new(expression, filename: @filename).each.to_a
+        inner = self.class.new(expression, filename: @filename, initial_line: expression_line).each.to_a
         inner.pop if inner.last == [0, nil]
         inner.map! { |token| token.first == "\n" ? [";", nil] : token }
         tokens << [:tSTRING_DBEG, nil]
         tokens.concat(inner)
         tokens << [:tSTRING_DEND, nil]
+      elsif (length = shorthand_interpolation_length)
+        tokens << [:tSTRING_CONTENT, result] unless result.empty?
+        result = source_string
+        tokens.concat(shorthand_interpolation_tokens(start, length))
       elsif value == closing && depth.zero?
         advance
         tokens << [:tSTRING_CONTENT, result] if tokens.empty? || !result.empty?

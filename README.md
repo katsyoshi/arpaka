@@ -22,11 +22,9 @@ The Ruby frontend is experimental and partial. The gem contains generation
 support, not a bundled `parse.y` or a pre-generated Ruby frontend.
 
 Successful parsing does not guarantee a complete or correct AST. Known losses
-include block parameters and qualified constant paths. `%W` and `%I` also have
-incorrect Action mappings; their interpolated forms currently raise a lexer
-error instead of returning a flattened AST. Do not rely on these forms for AST
-analysis. The AST comparison task below records agreement separately from parse
-success.
+include block parameters and qualified constant paths. Interpolated words in
+`%W` and `%I` are represented as interpolated strings and dynamic symbols.
+The AST comparison task below records agreement separately from parse success.
 
 ## Requirements
 
