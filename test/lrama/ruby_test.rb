@@ -225,8 +225,17 @@ class Lrama::RubyTest < Test::Unit::TestCase
 
   test "unresolved conflicts require an explicit expectation" do
     grammar = "%token NUMBER\n%%\nexpr: NUMBER | expr '+' expr;"
-    assert_raise(Lrama::Ruby::Error) { compile(grammar) }
+    error = assert_raise(Lrama::Ruby::Error) { compile(grammar) }
+    assert_match(/State \d+ on '\+': shift to state \d+ or reduce rule \d+ \(line 3: expr -> expr '\+' expr\)/,
+      error.message)
     assert_equal(1, compile("%expect 1\n" + grammar).new.parse([[:NUMBER, 1]]))
+  end
+
+  test "reduce reduce diagnostics identify both rules" do
+    grammar = "%%\nstart: a | b;\na: %empty;\nb: %empty;"
+    error = assert_raise(Lrama::Ruby::Error) { compile(grammar) }
+    assert_match(/State \d+ on .*: reduce rule \d+ \(line 3: a -> ε\) or reduce rule \d+ \(line 4: b -> ε\)/,
+      error.message)
   end
 
   test "generating and compiling do not change the main box" do

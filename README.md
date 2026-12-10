@@ -251,7 +251,8 @@ Supported: precedence and associativity, `%prec`, `%empty`, `%start`, `%expect`,
 LALR/IELR tables, and Lrama's standard parameterized rules. Standard list rules
 retain Lrama's default semantic actions; they do not automatically build arrays.
 Unresolved conflicts fail generation unless the shift/reduce count matches
-`%expect`; reduce/reduce conflicts always fail.
+`%expect`; reduce/reduce conflicts always fail. A conflict error identifies
+the parser state, lookahead tokens, and competing shifts or grammar rules.
 
 Locations, typed values/`%union`, `%code`, prologues, epilogues, parse/lex parameters,
 initial actions, hooks, printers, destructors and error recovery are not implemented.
