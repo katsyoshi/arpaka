@@ -12,6 +12,18 @@ class StructuredAstTest < Test::Unit::TestCase
     class_name: "StructuredFrontend", ast_type: :structured)
   Structured = Frontend::AST
 
+  test "projects the source ranges of definitions" do
+    source = "module Outer\n  def work; end\nend\n"
+    result = Frontend.parse_with_locations(source)
+    mod = result.ast.children.first
+    method = mod.children.first
+    span = result.location(method)
+
+    assert_equal("def work; end", source.byteslice(span.start_offset...span.end_offset))
+    assert_equal([2, 2, 2, 15], [span.start_line, span.start_column, span.end_line, span.end_column])
+    assert_equal(0, result.location(mod).start_offset)
+  end
+
   test "projects nested definitions and keeps reopen occurrences separate" do
     tree = Frontend.parse(<<~RUBY, filename: "definitions.rb")
       module Outer
@@ -244,7 +256,7 @@ class StructuredAstTest < Test::Unit::TestCase
       class_name: "GeneratedStructured", ast_type: "structured")
     assert_include(source, "class GeneratedStructured")
     assert_include(source, "module AST\n  Source = Data.define")
-    assert_include(source, "AST.project(detailed_ast, filename: filename, modifier_nodes: modifier_nodes)")
+    assert_include(source, "def self.parse_with_locations(source, filename:")
   end
 
   test "CLI emits a standalone structured frontend" do

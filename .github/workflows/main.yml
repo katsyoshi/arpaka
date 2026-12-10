@@ -40,6 +40,10 @@ jobs:
         env:
           RUBY_BOX: '1'
         run: bundle exec rake
+      - name: Compare source ranges with RubyVM
+        env:
+          RUBY_BOX: '1'
+        run: bundle exec ruby -Itest test/benchmark_compatibility_test.rb --name=test_source_ranges_match_rubyvm
 
   ractor-compatibility:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
