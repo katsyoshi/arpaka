@@ -207,28 +207,6 @@ class Lrama::RubyTest < Test::Unit::TestCase
     end
   end
 
-  test "token and action exceptions are propagated" do
-    parser = compile("%token NUMBER\n%%\nstart: NUMBER { raise 'action failure' };").new
-    assert_equal("action failure", assert_raise(RuntimeError) { parser.parse([[:NUMBER, 1]]) }.message)
-    input = Enumerator.new { raise "lexer failure" }
-    assert_equal("lexer failure", assert_raise(RuntimeError) { parser.parse(input) }.message)
-    assert_raise(ArgumentError) { parser.parse([:NUMBER]) }
-  end
-
-  test "unsupported features and invalid actions fail at generation" do
-    ["%locations\n%%\nstart: %empty;", "%%\nstart: error;", "%%\nstart: %empty { $$ = };",
-     "%union { int value; }\n%%\nstart: %empty;", "%%\nstart: %empty { $$ = $0 };"].each do |grammar|
-      assert_raise(Lrama::Ruby::Error) { compile(grammar) }
-    end
-    assert_raise(Lrama::Ruby::Error) { Lrama::Ruby.generate(CALCULATOR, class_name: "Bad; code") }
-  end
-
-  test "unresolved conflicts require an explicit expectation" do
-    grammar = "%token NUMBER\n%%\nexpr: NUMBER | expr '+' expr;"
-    assert_raise(Lrama::Ruby::Error) { compile(grammar) }
-    assert_equal(1, compile("%expect 1\n" + grammar).new.parse([[:NUMBER, 1]]))
-  end
-
   test "bracketed references and stack indexes work in midrule and final actions" do
     grammar = <<~'YACC'
       %token ITEM
@@ -282,6 +260,28 @@ class Lrama::RubyTest < Test::Unit::TestCase
     lexer = ->(context) { [[:ITEM, context.fetch(:value)]] }
     assert_equal(6, parser.parse(lexer, { value: 3 }))
     assert_equal(14, parser.parse(lexer, { value: 7 }))
+  end
+
+  test "token and action exceptions are propagated" do
+    parser = compile("%token NUMBER\n%%\nstart: NUMBER { raise 'action failure' };").new
+    assert_equal("action failure", assert_raise(RuntimeError) { parser.parse([[:NUMBER, 1]]) }.message)
+    input = Enumerator.new { raise "lexer failure" }
+    assert_equal("lexer failure", assert_raise(RuntimeError) { parser.parse(input) }.message)
+    assert_raise(ArgumentError) { parser.parse([:NUMBER]) }
+  end
+
+  test "unsupported features and invalid actions fail at generation" do
+    ["%locations\n%%\nstart: %empty;", "%%\nstart: error;", "%%\nstart: %empty { $$ = };",
+     "%union { int value; }\n%%\nstart: %empty;", "%%\nstart: %empty { $$ = $0 };"].each do |grammar|
+      assert_raise(Lrama::Ruby::Error) { compile(grammar) }
+    end
+    assert_raise(Lrama::Ruby::Error) { Lrama::Ruby.generate(CALCULATOR, class_name: "Bad; code") }
+  end
+
+  test "unresolved conflicts require an explicit expectation" do
+    grammar = "%token NUMBER\n%%\nexpr: NUMBER | expr '+' expr;"
+    assert_raise(Lrama::Ruby::Error) { compile(grammar) }
+    assert_equal(1, compile("%expect 1\n" + grammar).new.parse([[:NUMBER, 1]]))
   end
 
   test "generating and compiling do not change the main box" do
