@@ -27,6 +27,7 @@ Gem::Specification.new do |spec|
   spec.executables = spec.files.grep(%r{\Aexe/}) { |f| File.basename(f) }
   spec.require_paths = ["lib"]
 
-  spec.add_dependency "lrama", ">= 0.8.0"
+  # Lrama 0.8.1 changed internal APIs that Arpaka uses, such as Symbol#id.
+  spec.add_dependency "lrama", ">= 0.8.0", "< 0.8.1"
   spec.add_dependency "racc"
 end

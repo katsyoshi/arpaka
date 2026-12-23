@@ -237,7 +237,11 @@ class Builder
   end
 
   def block_destructure(names)
-    names = [AST::BlockParameters.new(:rest, names)] if names.is_a?(Symbol)
+    # `(*rest)` keeps its splat directly in the value; lists stay nested.
+    if names.is_a?(Array) && names.length == 1 && names.first.is_a?(Array) && names.first.length == 1 &&
+        names.first.first.is_a?(AST::BlockParameters)
+      names = names.first
+    end
     AST::BlockParameters.new(:destructured, Array(names).freeze)
   end
 
@@ -258,7 +262,8 @@ class Builder
       when AST::BlockParameters
         case parameter.kind
         when :destructured then block_parameter_names(parameter.value)
-        when :rest, :post then [parameter.value].compact
+        when :rest then [parameter.value].compact
+        when :post then block_parameter_names(parameter.value)
         else []
         end
       when AST::Parameter
@@ -269,6 +274,7 @@ class Builder
   end
 
   def implicit_block_parameter_names(value, outer_local_names = [])
+    implicit_it = <%= runtime.fetch("implicit_it", true) %>
     numbered = []
     visit = lambda do |current|
       case current
@@ -278,7 +284,7 @@ class Builder
         return unless data_node?(current)
 
         type = current.class.name.split("::").last
-        if type == "BareCall" && current.name == :it && !outer_local_names.include?(:it)
+        if implicit_it && type == "BareCall" && current.name == :it && !outer_local_names.include?(:it)
           numbered << :it
         elsif type == "BareCall" && current.name.to_s.match?(/\A_[1-9][0-9]*\z/)
           numbered << current.name.to_s.delete_prefix("_").to_i
@@ -290,10 +296,10 @@ class Builder
       end
     end
     visit.call(value)
-    implicit_it = numbered.include?(:it) ? [:"<it>"] : []
+    it_parameter = numbered.include?(:it) ? [:"<it>"] : []
     indexes = numbered.grep(Integer)
     maximum = indexes.max
-    implicit_it + (maximum ? (1..maximum).map { |index| "_#{index}".to_sym } : [])
+    it_parameter + (maximum ? (1..maximum).map { |index| "_#{index}".to_sym } : [])
   end
 
   def rewrite_implicit_block_parameter_reads(value, implicit_names)
@@ -627,14 +633,18 @@ class Builder
     AST::Pattern.new(kind, values.freeze)
   end
 
-  def pattern_constant(value)
-    value.is_a?(Symbol) ? variable(:constant, value) : value
+  # `value in pattern` evaluates to a boolean, unlike `value => pattern`.
+  # Match RubyVM by giving it explicit true and false branches.
+  def pattern_test(value, pattern)
+    case_node(value, [when_node([pattern_value(pattern)], [literal(true)].freeze)], [literal(false)].freeze)
   end
 
   def pattern_value(value)
-    return value if value.is_a?(AST::Pattern)
-    return pattern_variable(value) if value.is_a?(Symbol)
-    pattern(:value, [value])
+    value.is_a?(AST::Pattern) ? value : pattern(:value, [value])
+  end
+
+  def anonymous_pattern_rest
+    pattern(:rest, [nil])
   end
 
   def pattern_variable(name)
@@ -648,20 +658,27 @@ class Builder
       Array(post).map { |value| pattern_value(value) }.freeze].freeze
   end
 
-  def array_pattern(parts)
-    pattern(:array, pattern_array_parts(*parts))
+  # A qualified pattern such as `Point[x, y]` appends its constant.
+  def array_pattern(parts, constant = nil)
+    pattern(:array, pattern_array_parts(*parts) + [constant].compact)
+  end
+
+  def find_pattern(parts, constant)
+    pattern(:find, parts + [constant])
+  end
+
+  def hash_pattern(parts, constant)
+    pattern(:hash, parts + [constant])
   end
 
   def pattern_find_parts(pre_rest, values, post_rest)
-    rest_pattern = ->(value) { value.nil? ? pattern(:rest, [nil]) : pattern_value(value) }
-    [rest_pattern.call(pre_rest), Array(values).map { |value| pattern_value(value) }.freeze,
-      rest_pattern.call(post_rest)].freeze
+    [pre_rest, Array(values).map { |value| pattern_value(value) }.freeze, post_rest].freeze
   end
 
   def pattern_pair(key, value = :__arpaka_missing_pattern_value__)
-    key_node = key.is_a?(AST::Literal) ? key : AST::Literal.new(key)
+    key_node = key.is_a?(Symbol) ? AST::Literal.new(key) : key
     value_node = if value == :__arpaka_missing_pattern_value__
-      pattern_variable(key)
+      pattern_variable(key_node.value)
     else
       pattern_value(value)
     end

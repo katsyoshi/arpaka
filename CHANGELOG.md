@@ -1,5 +1,29 @@
 ## [Unreleased]
 
+- Limited Lrama to versions before 0.8.1, which changed internal APIs that
+  Arpaka uses.
+- Fixed pattern matching in the Ruby 3.3 and 3.4 profiles, which always raised
+  `NoMethodError`. They now build the same pattern nodes as Ruby 4.0.
+- Fixed the Ruby 3.3 and 3.4 profiles dropping block parameters and most
+  optional, rest, keyword and block parameters of methods and lambdas. Parameter
+  reads inside a body are now local reads.
+- Fixed block parameters that dropped a default before a rest parameter
+  (`|a = 1, *b|`), rest and post names in destructuring (`|(a, *b, c)|`) and
+  block-local variables after the first (`|a; x, y|`).
+- Fixed `%i[]` and `%I[]` elements and `self` in the Ruby 3.3 profile, which were
+  strings and the symbol `:self`.
+- Fixed Ruby 4.0 pattern matching ASTs that silently dropped syntax: qualified
+  array and find patterns (`Point[x, y]`), top-level lists (`in a, b`),
+  parenthesized patterns, range ends and string keys. Array patterns with three
+  or more elements no longer raise `TypeError`.
+- Constants in patterns are now `:value` patterns instead of `:variable`, and
+  qualified `:array` and `:find` patterns append their constant to `values`.
+- Anonymous rests are now `Pattern(:rest, [nil])` in array and hash patterns,
+  and `**nil` is `Pattern(:no_rest, [])`.
+- `value in pattern` now has explicit `true` and `false` branches, which
+  distinguishes it from `value => pattern`.
+- Variables captured by a pattern are now local reads in its guard.
+
 ## [2.0.0]
 
 - Added optional structured AST output for lexical class, module, instance
