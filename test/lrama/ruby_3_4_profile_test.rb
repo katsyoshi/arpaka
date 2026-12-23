@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "../pattern_compatibility_helper"
+require_relative "../profile_builder_helper"
 require_relative "../../benchmark/compatibility"
 
 class Ruby34ProfileTest < Test::Unit::TestCase
@@ -26,5 +28,19 @@ class Ruby34ProfileTest < Test::Unit::TestCase
     assert_equal([:constant_path,
       [:constant_path, [:self], [:symbol, [:bytes, "4f75746572", "US-ASCII"]]],
       [:symbol, [:bytes, "496e6e6572", "US-ASCII"]]], normalized)
+  end
+
+  test "actions call only methods that the profile's builder defines" do
+    assert_empty(ProfileBuilder.undefined_methods(PROFILE))
+  end
+
+  test "Ruby 3.4 patterns agree with RubyVM" do
+    parse_y = ENV["RUBY_3_4_PARSE_Y"]
+    omit("Set RUBY_3_4_PARSE_Y to the profile's parse.y") unless parse_y
+
+    frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby34PatternFrontend")
+    PatternCompatibility.sources.each do |source|
+      assert_equal(PatternCompatibility.rubyvm(source), PatternCompatibility.arpaka(frontend, source), source)
+    end
   end
 end

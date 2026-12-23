@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- Fixed pattern matching in the Ruby 3.3 and 3.4 profiles, which always raised
+  `NoMethodError`. They now build the same pattern nodes as Ruby 4.0.
+- Fixed `%i[]` and `%I[]` elements and `self` in the Ruby 3.3 profile, which were
+  strings and the symbol `:self`.
 - Fixed Ruby 4.0 pattern matching ASTs that silently dropped syntax: qualified
   array and find patterns (`Point[x, y]`), top-level lists (`in a, b`),
   parenthesized patterns, range ends and string keys. Array patterns with three
