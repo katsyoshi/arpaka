@@ -93,13 +93,13 @@ module Arpaka
       }.freeze
 
       def self.select(grammar)
-        if grammar.rules.any? { |rule| rule.lhs.id.s_value == "value_expr_command" }
+        if grammar.rules.any? { |rule| rule.lhs.id.name == "value_expr_command" }
           CURRENT
-        elsif grammar.rules.any? { |rule| rule.lhs.id.s_value == "top_compstmt" &&
-          rule.rhs.any? { |symbol| symbol.id.s_value == "option_terms" } }
+        elsif grammar.rules.any? { |rule| rule.lhs.id.name == "top_compstmt" &&
+          rule.rhs.any? { |symbol| symbol.id.name == "option_terms" } }
           legacy
-        elsif grammar.rules.any? { |rule| rule.lhs.id.s_value == "top_compstmt" &&
-          rule.rhs.any? { |symbol| symbol.id.s_value == "opt_terms" } }
+        elsif grammar.rules.any? { |rule| rule.lhs.id.name == "top_compstmt" &&
+          rule.rhs.any? { |symbol| symbol.id.name == "opt_terms" } }
           legacy_3_3
         else
           raise ::Arpaka::Error, "Unsupported Ruby parse.y profile"

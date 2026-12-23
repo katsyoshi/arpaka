@@ -262,6 +262,36 @@ class Lrama::RubyTest < Test::Unit::TestCase
     assert_equal(14, parser.parse(lexer, { value: 7 }))
   end
 
+  test "inline rules evaluate their Ruby actions in place" do
+    parser = compile(<<~'Y')
+      %token NUM
+      %left '+'
+      %left '*'
+      %rule %inline sign: '+' { $$ = :add } | '-' { $$ = :sub };
+      %rule %inline twice(X): X { $$ = $1 * 2 };
+      %%
+      start: '(' twice(NUM) sign[op] NUM ')' { $$ = [$2, $op, "あ#$op#$4"] }
+           | '[' NUM sign { $$ = [$2, $3] } NUM ']' { $$ = [$4, $3, $5] }
+           ;
+    Y
+    assert_equal([2, :add, "あadd2"], parser.new.parse([["'('", nil], ["NUM", 1], ["'+'", nil], ["NUM", 2], ["')'", nil]]))
+    assert_equal([[1, :sub], :sub, 2], parser.new.parse([["'['", nil], ["NUM", 1], ["'-'", nil], ["NUM", 2], ["']'", nil]]))
+  end
+
+  test "an inline action must assign the value that is read" do
+    error = assert_raise(Lrama::Ruby::Error) do
+      Lrama::Ruby.generate("%token NUM\n%rule %inline op: '+' { :add };\n%%\nstart: NUM op NUM { $$ = $2 };\n")
+    end
+    assert_match(/Inline rule 'op' must assign to \$\$/, error.message)
+  end
+
+  test "parser parameters can be declared only once" do
+    error = assert_raise(Lrama::Ruby::Error) do
+      Lrama::Ruby.generate("%parse-param { a }\n%parse-param { b }\n%token NUM\n%%\nstart: NUM;\n")
+    end
+    assert_match(/%parse-param can be declared only once/, error.message)
+  end
+
   test "token and action exceptions are propagated" do
     parser = compile("%token NUMBER\n%%\nstart: NUMBER { raise 'action failure' };").new
     assert_equal("action failure", assert_raise(RuntimeError) { parser.parse([[:NUMBER, 1]]) }.message)

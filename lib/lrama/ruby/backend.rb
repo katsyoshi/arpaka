@@ -45,8 +45,8 @@ module Lrama
           raise Error, "%initial-action cannot refer to grammar symbols"
         end
         {
-          parse_param: parameter_name(grammar.parse_param, "%parse-param", reserved: %w[rule values length yyval]),
-          lex_param: parameter_name(grammar.lex_param, "%lex-param"),
+          parse_param: parameter_name(grammar.parse_params, "%parse-param", reserved: %w[rule values length yyval]),
+          lex_param: parameter_name(grammar.lex_params, "%lex-param"),
           hooks: {
             after_shift: grammar.after_shift&.s_value,
             before_reduce: grammar.before_reduce&.s_value,
@@ -57,10 +57,11 @@ module Lrama
         }
       end
 
-      def parameter_name(declaration, directive, reserved: [])
-        return unless declaration
+      def parameter_name(declarations, directive, reserved: [])
+        return if declarations.empty?
+        raise Error, "#{directive} can be declared only once" if declarations.length > 1
 
-        name = declaration.strip
+        name = declarations.first.strip
         if reserved.include?(name)
           raise Error, "#{directive} parameter #{name.inspect} is reserved by the Ruby action runtime"
         end
@@ -85,9 +86,7 @@ module Lrama
           if rule.token_code.ruby_short_reference?(reference.first_column)
             replacement = "{#{replacement}}"
           end
-          # Lrama and action scanner locations are byte offsets, including UTF-8.
-          code = code.byteslice(0, reference.first_column) + replacement +
-            code.byteslice(reference.last_column..)
+          code[reference.first_column...reference.last_column] = replacement
         end
         code
       end
@@ -95,8 +94,8 @@ module Lrama
       def token_names(grammar)
         grammar.terms.each_with_object({}) do |term, names|
           next if term.error_symbol? || term.undef_symbol?
-          names[term.id.s_value] = term.token_id
-          if term.id.is_a?(Lrama::Lexer::Token::Char)
+          names[term.id.name] = term.token_id
+          if term.id.char?
             names[term.token_id.chr(Encoding::UTF_8)] = term.token_id
           end
           if term.alias_name&.start_with?('"')

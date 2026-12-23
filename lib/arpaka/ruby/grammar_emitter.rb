@@ -17,7 +17,7 @@ module Arpaka::Ruby
     end
 
     def emit
-      name = ->(symbol) { symbol.term ? symbol.id.s_value : @names.fetch(symbol.id.s_value) }
+      name = ->(symbol) { symbol.term ? symbol.id.name : @names.fetch(symbol.id.name) }
       profile = ::Arpaka::Ruby::Profile.select(@grammar)
       expected_conflicts = (@grammar.expect || 0) + profile.fetch("additional_expected_conflicts", 0)
       lines = ["/* Generated from ruby/ruby #{Arpaka::Ruby::Grammar::REVISION}. See Arpaka Action mappings. */",
@@ -30,7 +30,7 @@ module Arpaka::Ruby
         lines << declaration
       end
       @grammar.precedences.group_by(&:precedence).sort.each do |_level, group|
-        lines << "%#{group.first.type} #{group.map(&:s_value).join(' ')}"
+        lines << "%#{group.first.type} #{group.map { |precedence| precedence.symbol.name }.join(' ')}"
       end
       lines << "%left keyword_do_block"
       lines << "%start #{name.call(@grammar.rules.first.rhs.first)}"
@@ -39,7 +39,7 @@ module Arpaka::Ruby
       rules = @grammar.rules.reject(&:initial_rule?)
       rules.each do |rule|
         rhs = rule.rhs.empty? ? "%empty" : rule.rhs.map(&name).join(" ")
-        extended_precedence = EXTENDED_RULES[[rule.lhs.id.s_value, rule.rhs.map { |symbol| symbol.id.s_value }]]
+        extended_precedence = EXTENDED_RULES[[rule.lhs.id.name, rule.rhs.map { |symbol| symbol.id.name }]]
         precedence = if rule.precedence_sym
           " %prec #{name.call(rule.precedence_sym)}"
         elsif extended_precedence
@@ -47,7 +47,7 @@ module Arpaka::Ruby
         else
           ""
         end
-        key = [rule.lhs.id.s_value, rule.rhs.map { |symbol| symbol.id.s_value }]
+        key = [rule.lhs.id.name, rule.rhs.map { |symbol| symbol.id.name }]
         action = profile.fetch("compatibility_actions", {})[key] || profile.fetch("actions")[rule.id]
         expression = action&.last || "@builder.unsupported(#{rule.id})"
         lines << "/* upstream parse.y:#{metadata.fetch(rule.id).fetch('line')}: #{rule.as_comment} */"
@@ -60,8 +60,8 @@ module Arpaka::Ruby
       compact = rules.map do |rule|
         { id: rule.id, rule: rule.as_comment,
           line: metadata.fetch(rule.id).fetch("line"),
-          status: (profile.fetch("compatibility_actions", {})[[rule.lhs.id.s_value,
-              rule.rhs.map { |symbol| symbol.id.s_value }]] || profile.fetch("actions")[rule.id])&.first || "unsupported" }
+          status: (profile.fetch("compatibility_actions", {})[[rule.lhs.id.name,
+              rule.rhs.map { |symbol| symbol.id.name }]] || profile.fetch("actions")[rule.id])&.first || "unsupported" }
       end
       { "parse.y" => source, "rules.json" => JSON.pretty_generate(compact) + "\n",
         "runtime" => profile.fetch("runtime", {}),

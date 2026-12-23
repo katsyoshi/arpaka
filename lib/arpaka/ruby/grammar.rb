@@ -44,12 +44,12 @@ module Arpaka::Ruby::Grammar
 
   def self.inventory(grammar)
     inventory = grammar.rules.reject(&:initial_rule?).map do |rule|
-      { "id" => rule.id, "lhs" => rule.lhs.id.s_value,
-        "rhs" => rule.rhs.map { |symbol| symbol.id.s_value },
+      { "id" => rule.id, "lhs" => rule.lhs.id.name,
+        "rhs" => rule.rhs.map { |symbol| symbol.id.name },
         "line" => rule.token_code&.location&.first_line || rule.lineno,
         "code" => rule.token_code&.s_value,
         "midrule_position" => rule.position_in_original_rule_rhs,
-        "precedence" => rule.precedence_sym&.id&.s_value }
+        "precedence" => rule.precedence_sym&.id&.name }
     end
     inventory
   end
@@ -82,9 +82,9 @@ module Arpaka::Ruby::Grammar
   end
 
   def self.symbol_names(grammar)
-    used = grammar.terms.map { |symbol| symbol.id.s_value }
+    used = grammar.terms.map { |symbol| symbol.id.name }
     grammar.nterms.to_h do |symbol|
-      original = symbol.id.s_value
+      original = symbol.id.name
       candidate = if original.match?(/\A\$?@\d+\z/)
         "midrule_#{original.delete('$@')}"
       else
@@ -116,7 +116,7 @@ module Arpaka::Ruby::Grammar
     port = parse(source.gsub("@builder.", "builder_"), "generated Ruby grammar")
     signature = lambda do |grammar, rename|
       grammar.rules.reject(&:initial_rule?).map do |rule|
-        name = ->(symbol) { rename.fetch(symbol.id.s_value, symbol.id.s_value) }
+        name = ->(symbol) { rename.fetch(symbol.id.name, symbol.id.name) }
         [name.call(rule.lhs), rule.rhs.map(&name), rule.precedence_sym && name.call(rule.precedence_sym)]
       end.sort_by(&:inspect)
     end
@@ -134,7 +134,8 @@ module Arpaka::Ruby::Grammar
       raise ::Arpaka::Error, "Production structure changed"
     end
     terms = lambda do |grammar|
-      grammar.terms.map { |symbol| [symbol.id.s_value, symbol.token_id, symbol.precedence&.type, symbol.precedence&.precedence] }.sort_by(&:inspect)
+      # Lrama numbers its internal YYUNDEF after the largest declared token.
+      grammar.terms.reject(&:undef_symbol?).map { |symbol| [symbol.id.name, symbol.token_id, symbol.precedence&.type, symbol.precedence&.precedence] }.sort_by(&:inspect)
     end
     expected_terms = terms.call(original).map do |term|
       if term[0] == "keyword_do_block"
