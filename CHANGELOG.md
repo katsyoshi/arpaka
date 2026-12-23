@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- Fixed the Ruby 3.3 and 3.4 profiles losing other syntax, including splat and
+  block-pass arguments, qualified constants, hash pairs, `return` values,
+  `case` else branches and multiple-assignment rest targets. They now build the
+  same ASTs as Ruby 4.0.
 - Limited Lrama to versions before 0.8.1, which changed internal APIs that
   Arpaka uses.
 - Fixed pattern matching in the Ruby 3.3 and 3.4 profiles, which always raised

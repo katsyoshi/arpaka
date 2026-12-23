@@ -22,7 +22,8 @@ The Ruby frontend is experimental and partial. The gem contains generation
 support, not a bundled `parse.y` or a pre-generated Ruby frontend.
 
 Successful parsing does not guarantee a complete or correct AST. Known losses
-include block parameters and qualified constant paths. Interpolated words in
+include the trailing comma in `|a,|` and calls chained after a command with a `do`
+block (`foo 1 do end.bar`). Interpolated words in
 `%W` and `%I` are represented as interpolated strings and dynamic symbols.
 The AST comparison task below records agreement separately from parse success.
 
@@ -33,7 +34,11 @@ Ruby-specific extensions to Lrama. `Lrama::Ruby.compile` also loads each generat
 parser in a separate box, so parsers with the same class name can coexist.
 
 Generated `.rb` files have no gem dependencies and can also be required normally
-without Ruby Box. Support for Ruby 3.4 and earlier remains undecided.
+without Ruby Box.
+
+Generation always needs Ruby 4.0 or later, but the input can also be the `parse.y`
+of Ruby 3.3 or 3.4, passed with `--parse-y`. Those profiles target one revision
+each: v3.3.10 and the 3.4 revision recorded in `lib/arpaka/ruby/profiles/ruby_3_4.rb`.
 
 ## Installation
 

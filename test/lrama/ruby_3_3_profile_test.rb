@@ -4,6 +4,7 @@ require "test_helper"
 require_relative "../parameter_compatibility_helper"
 require_relative "../pattern_compatibility_helper"
 require_relative "../profile_builder_helper"
+require_relative "../syntax_compatibility_helper"
 require "erb"
 
 class Ruby33ProfileTest < Test::Unit::TestCase
@@ -32,7 +33,7 @@ class Ruby33ProfileTest < Test::Unit::TestCase
     end)
     assert_include(actions.values.map(&:last), "@builder.body_nodes($1)")
     assert_include(actions.values.map(&:last), "@builder.ternary($1, $3, $6)")
-    assert_equal("@builder.call(:defined, [$4])", actions.fetch(261).last)
+    assert_equal("@builder.defined_call($4)", actions.fetch(261).last)
     assert_equal("@builder.case_node($2 || @builder.literal(nil), @builder.case_parts($5).first, @builder.case_parts($5).last)",
       actions.fetch(353).last)
     assert_equal("@builder.lambda_node($6, $8)", actions.fetch(456).last)
@@ -107,5 +108,16 @@ class Ruby33ProfileTest < Test::Unit::TestCase
     block = frontend.parse("foo { it }").statements.first
     assert_equal(:none, block.parameters.kind)
     assert_equal([frontend::AST::BareCall.new(:it)], block.body)
+  end
+
+  test "Ruby 3.3 syntax agrees with RubyVM" do
+    parse_y = ENV["RUBY_3_3_PARSE_Y"]
+    omit("Set RUBY_3_3_PARSE_Y to the profile's parse.y") unless parse_y
+
+    frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby33SyntaxFrontend")
+    # Ruby 4.0 still drops part of these two forms.
+    (SyntaxCompatibility.sources + ["def m = foo 1 rescue 2", "foo 1 do end.bar 2"]).each do |source|
+      assert_equal(SyntaxCompatibility.rubyvm(source), SyntaxCompatibility.arpaka(frontend, source), source)
+    end
   end
 end
