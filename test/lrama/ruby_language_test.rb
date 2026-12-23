@@ -4,6 +4,7 @@ require "test_helper"
 require_relative "../generated_frontend_helper"
 require_relative "../parameter_compatibility_helper"
 require_relative "../pattern_compatibility_helper"
+require_relative "../syntax_compatibility_helper"
 require "open3"
 require "rbconfig"
 
@@ -590,6 +591,13 @@ class ArpakaTest < Test::Unit::TestCase
       "{}" => [[], nil]
     }.each do |source, values|
       assert_equal(AST::Pattern.new(:hash, values), parse_pattern(source), source)
+    end
+  end
+
+  test "general syntax agrees with RubyVM" do
+    SyntaxCompatibility.sources.each do |source|
+      assert_equal(SyntaxCompatibility.rubyvm(source),
+        SyntaxCompatibility.arpaka(GeneratedRubyFrontend, source), source)
     end
   end
 
