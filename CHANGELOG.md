@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- Limited Lrama to versions before 0.8.1, which changed internal APIs that
+  Arpaka uses.
 - Fixed pattern matching in the Ruby 3.3 and 3.4 profiles, which always raised
   `NoMethodError`. They now build the same pattern nodes as Ruby 4.0.
 - Fixed the Ruby 3.3 and 3.4 profiles dropping block parameters and most
