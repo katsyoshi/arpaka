@@ -17,7 +17,10 @@ module Lrama
       def _references
         result = ActionScanner.new(s_value, filename: location.grammar_file.path,
           line: location.first_line, column: location.first_column).scan
-        @ruby_short_references = result.references.select(&:short_interpolation).map(&:first_column)
+        # The scanner counts bytes, while Lrama replaces references by character.
+        column = ->(offset) { s_value.byteslice(0, offset).length }
+        @ruby_short_references = result.references.select(&:short_interpolation)
+          .map { |reference| column.call(reference.first_column) }
         result.references.map do |reference|
           attributes = if reference.number
             { number: reference.number, index: reference.number }
@@ -25,7 +28,7 @@ module Lrama
             { name: reference.name }
           end
           Grammar::Reference.new(type: reference.type, **attributes,
-            first_column: reference.first_column, last_column: reference.last_column)
+            first_column: column.call(reference.first_column), last_column: column.call(reference.last_column))
         end
       rescue ActionScanner::Error => error
         raise Backend::Error, error.message
@@ -48,8 +51,49 @@ module Lrama
         raise Backend::Error, error.message
       end
     end
+
+    # Lrama expands inline rules into C statements. Emit Ruby ones instead, with
+    # ordinary references for values that are on the parser stack.
+    module InlineActions
+      private
+
+      def action_prefix(_previous, _location_setup = "")
+        prefix = +""
+        if @binds_value
+          target = @on_stack ? "yyval" : @value
+          prefix << " #{target} = #{@size.zero? ? "nil" : stack_value(@index + 1)};"
+        end
+        prefix << "\n#{@inline_code}\n" if @inline_code
+        prefix
+      end
+
+      def stack_value(position)
+        "$#{position}"
+      end
+
+      def rewrite_inline_value(code, reference)
+        if @inline_code && !@binds_value
+          location = code.location.partial_location(reference.first_column, reference.last_column)
+          raise Backend::Error, location.generate_error_message(
+            "Inline rule '#{@rule.name}' must assign to $$ before its value can be read."
+          )
+        end
+        super
+      end
+
+      def replace_references(code)
+        super do |reference|
+          replacement = yield reference
+          if replacement && !replacement.start_with?("$") && code.ruby_short_reference?(reference.first_column)
+            replacement = "{#{replacement}}"
+          end
+          replacement
+        end
+      end
+    end
   end
 end
 
 Lrama::Lexer::Token::UserCode.prepend(Lrama::Ruby::ActionReferences)
 Lrama::Lexer.prepend(Lrama::Ruby::ActionLexer)
+Lrama::Grammar::Inline::Action.prepend(Lrama::Ruby::InlineActions)

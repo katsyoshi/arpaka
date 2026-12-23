@@ -255,6 +255,7 @@ a claim of complete Ruby language coverage.
 Supported: precedence and associativity, `%prec`, `%empty`, `%start`, `%expect`,
 LALR/IELR tables, and Lrama's standard parameterized rules. Standard list rules
 retain Lrama's default semantic actions; they do not automatically build arrays.
+Ruby actions in `%rule %inline` must assign their result to `$$`.
 Unresolved conflicts fail generation unless the shift/reduce count matches
 `%expect`; reduce/reduce conflicts always fail. A conflict error identifies
 the parser state, lookahead tokens, and competing shifts or grammar rules.
