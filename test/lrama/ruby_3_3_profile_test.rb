@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "../parameter_compatibility_helper"
 require_relative "../pattern_compatibility_helper"
 require_relative "../profile_builder_helper"
 require "erb"
@@ -91,5 +92,20 @@ class Ruby33ProfileTest < Test::Unit::TestCase
     PatternCompatibility.sources.each do |source|
       assert_equal(PatternCompatibility.rubyvm(source), PatternCompatibility.arpaka(frontend, source), source)
     end
+  end
+
+  test "Ruby 3.3 parameters agree with RubyVM" do
+    parse_y = ENV["RUBY_3_3_PARSE_Y"]
+    omit("Set RUBY_3_3_PARSE_Y to the profile's parse.y") unless parse_y
+
+    frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby33ParameterFrontend")
+    ParameterCompatibility.sources.each do |source|
+      assert_equal(ParameterCompatibility.rubyvm(source), ParameterCompatibility.arpaka(frontend, source), source)
+    end
+
+    # Ruby 3.3 has no implicit `it` parameter.
+    block = frontend.parse("foo { it }").statements.first
+    assert_equal(:none, block.parameters.kind)
+    assert_equal([frontend::AST::BareCall.new(:it)], block.body)
   end
 end

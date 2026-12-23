@@ -2,6 +2,7 @@
 
 require "test_helper"
 require_relative "../generated_frontend_helper"
+require_relative "../parameter_compatibility_helper"
 require_relative "../pattern_compatibility_helper"
 require "open3"
 require "rbconfig"
@@ -592,6 +593,36 @@ class ArpakaTest < Test::Unit::TestCase
     end
   end
 
+  test "parameters agree with RubyVM" do
+    ParameterCompatibility.sources.each do |source|
+      assert_equal(ParameterCompatibility.rubyvm(source),
+        ParameterCompatibility.arpaka(GeneratedRubyFrontend, source), source)
+    end
+  end
+
+  test "block parameters keep optional defaults before a rest parameter" do
+    rest = AST::BlockParameters.new(:rest, :b)
+    optional = AST::Parameter.new(:optional, :a, literal(1))
+    assert_equal([optional, rest], block_parameters("foo { |a = 1, *b| }").value)
+    assert_equal([optional, rest, AST::BlockParameters.new(:post, :c), AST::Parameter.new(:block, :d, nil)],
+      block_parameters("foo { |a = 1, *b, c, &d| }").value)
+  end
+
+  test "destructured parameters keep their rest and post names" do
+    rest = AST::BlockParameters.new(:rest, :b)
+    post = AST::BlockParameters.new(:post, :c)
+    assert_equal(AST::BlockParameters.new(:destructured, [[:a, rest, post]]),
+      block_parameters("foo { |(a, *b, c)| }"))
+    assert_equal(AST::BlockParameters.new(:destructured, [rest]), block_parameters("foo { |(*b)| }"))
+    assert_equal(AST::BlockParameters.new(:destructured, [AST::BlockParameters.new(:rest, nil)]),
+      block_parameters("foo { |(*)| }"))
+  end
+
+  test "blocks keep every block-local variable" do
+    assert_equal([:a, AST::BlockParameters.new(:locals, [:x, :y])],
+      block_parameters("foo { |a; x, y| }").value)
+  end
+
   test "patterns agree with RubyVM" do
     # Captures and pinned locals also resolve around block parameters.
     sources = PatternCompatibility.sources +
@@ -606,6 +637,10 @@ class ArpakaTest < Test::Unit::TestCase
     guard = parse_pattern("captured if captured")
     assert_equal(AST::Pattern.new(:guard,
       [AST::Pattern.new(:variable, [:captured]), AST::LocalRead.new(:captured)]), guard)
+  end
+
+  def block_parameters(source)
+    GeneratedRubyFrontend.parse(source).statements.first.parameters
   end
 
   def parse_pattern(source)

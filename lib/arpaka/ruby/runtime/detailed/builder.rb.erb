@@ -237,7 +237,11 @@ class Builder
   end
 
   def block_destructure(names)
-    names = [AST::BlockParameters.new(:rest, names)] if names.is_a?(Symbol)
+    # `(*rest)` keeps its splat directly in the value; lists stay nested.
+    if names.is_a?(Array) && names.length == 1 && names.first.is_a?(Array) && names.first.length == 1 &&
+        names.first.first.is_a?(AST::BlockParameters)
+      names = names.first
+    end
     AST::BlockParameters.new(:destructured, Array(names).freeze)
   end
 
@@ -258,7 +262,8 @@ class Builder
       when AST::BlockParameters
         case parameter.kind
         when :destructured then block_parameter_names(parameter.value)
-        when :rest, :post then [parameter.value].compact
+        when :rest then [parameter.value].compact
+        when :post then block_parameter_names(parameter.value)
         else []
         end
       when AST::Parameter
@@ -269,6 +274,7 @@ class Builder
   end
 
   def implicit_block_parameter_names(value, outer_local_names = [])
+    implicit_it = <%= runtime.fetch("implicit_it", true) %>
     numbered = []
     visit = lambda do |current|
       case current
@@ -278,7 +284,7 @@ class Builder
         return unless data_node?(current)
 
         type = current.class.name.split("::").last
-        if type == "BareCall" && current.name == :it && !outer_local_names.include?(:it)
+        if implicit_it && type == "BareCall" && current.name == :it && !outer_local_names.include?(:it)
           numbered << :it
         elsif type == "BareCall" && current.name.to_s.match?(/\A_[1-9][0-9]*\z/)
           numbered << current.name.to_s.delete_prefix("_").to_i
@@ -290,10 +296,10 @@ class Builder
       end
     end
     visit.call(value)
-    implicit_it = numbered.include?(:it) ? [:"<it>"] : []
+    it_parameter = numbered.include?(:it) ? [:"<it>"] : []
     indexes = numbered.grep(Integer)
     maximum = indexes.max
-    implicit_it + (maximum ? (1..maximum).map { |index| "_#{index}".to_sym } : [])
+    it_parameter + (maximum ? (1..maximum).map { |index| "_#{index}".to_sym } : [])
   end
 
   def rewrite_implicit_block_parameter_reads(value, implicit_names)

@@ -61,10 +61,10 @@ module Arpaka
             ["ported", "@builder.parameter_list(@builder.append_block_rest($1, $3, $5), $6)"],
           ["args-list_primary_value_opt_args_tail_block_args_tail_none",
             ["f_opt_arg_primary_value", "','", "f_rest_arg", "opt_args_tail_block_args_tail_none"]] =>
-            ["ported", "@builder.parameter_list(@builder.append_block_rest([], $1), $3)"],
+            ["ported", "@builder.parameter_list(@builder.append_block_rest($1, $3), $4)"],
           ["args-list_primary_value_opt_args_tail_block_args_tail_none",
             ["f_opt_arg_primary_value", "','", "f_rest_arg", "','", "f_arg", "opt_args_tail_block_args_tail_none"]] =>
-            ["ported", "@builder.parameter_list(@builder.append_block_rest([], $1, $5), $6)"],
+            ["ported", "@builder.parameter_list(@builder.append_block_rest($1, $3, $5), $6)"],
           ["args-list_primary_value_opt_args_tail_block_args_tail_none",
             ["f_opt_arg_primary_value", "opt_args_tail_block_args_tail_none"]] =>
             ["ported", "@builder.parameter_list($1, $2)"],
