@@ -721,6 +721,99 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
   end
 
+  # Each pattern runs at the top level, in a method and in a block, where
+  # RubyVM represents captures and pinned locals with different nodes.
+  def test_patterns_agree_with_rubyvm
+    patterns = <<~'PATTERNS'.lines(chomp: true)
+      [a, b, c]
+      [a, b, c, d]
+      [a, *, b]
+      [a, *]
+      [a, ]
+      [a]
+      [*r, b, c]
+      [a, *r, b, c]
+      [*, b, c, *]
+      [*x, b, *y]
+      a, b
+      a, b, c
+      a,
+      a, *r
+      *r, a
+      *, a, *
+      A
+      A::B
+      A::B::C
+      ::A
+      ::A::B
+      A()
+      A[]
+      A(b)
+      A[b, c, d]
+      A(b, *c, d)
+      A(*, b, *c)
+      A::B[*, b, *]
+      A::B::C(k:)
+      ::A(b)
+      (1 | 2)
+      (A => n)
+      A | B | nil
+      A(b) => n
+      [A => n, *]
+      {}
+      {k:}
+      {k: 1, l:}
+      {k:, **r}
+      {k:, **nil}
+      {**nil}
+      {**r}
+      {**}
+      {"k": 1}
+      {"k":}
+      k: 1
+      k:, l: A(m)
+      {k: {l: [m, *n]}}
+      %w[a b]
+      %i[a b]
+      %W[a b]
+      %I[a b]
+      "s"
+      "s#{1}"
+      :s
+      /r/
+      1..
+      ..1
+      1...2
+      "a".."b"
+      nil
+      self
+      true
+      -1
+      -> (v) { v }
+      ^o
+      ^@o
+      ^$o
+      ^(o + 1)
+      [^o, ^o]
+      x if x > 1
+      [x, y] unless x == y
+      {x:} if x
+    PATTERNS
+    patterns.each do |pattern|
+      [
+        "o = 0; case z; in #{pattern} then [x, n, r]; end",
+        "def m(o); case z; in #{pattern} then 1; else 2; end; end",
+        "o = 0; foo { |i| case z; in #{pattern} then [n, r]; end }"
+      ].each { |source| assert_rubyvm_agreement(source) }
+    end
+  end
+
+  def test_pattern_tests_and_pattern_assertions_agree_with_rubyvm
+    ["a in b", "a => b", "a in [b, *c]", "a => A[b:]", "p(1) if a in {b:}"].each do |source|
+      assert_rubyvm_agreement(source)
+    end
+  end
+
   def test_normalizes_pattern_match_expressions_as_boolean_cases
     normalizer = Compatibility::Normalizer.new
     source = "value in Integer"
@@ -1175,6 +1268,14 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
     hash = [:hash, [pair]]
 
     assert_equal [:mismatch, nil], runner.__send__(:compare_trees, hash, pair)
+  end
+
+  def assert_rubyvm_agreement(source)
+    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    expected = Compatibility::Normalizer.new.rubyvm(tree.children.fetch(2))
+    expected = [:sequence, [expected]] unless expected.first == :sequence
+    actual = Compatibility::Normalizer.new.arpaka(GeneratedRubyFrontend.parse(source))
+    assert_equal(expected, actual, source)
   end
 
   def compatibility_runner

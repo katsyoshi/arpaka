@@ -1,5 +1,17 @@
 ## [Unreleased]
 
+- Fixed Ruby 4.0 pattern matching ASTs that silently dropped syntax: qualified
+  array and find patterns (`Point[x, y]`), top-level lists (`in a, b`),
+  parenthesized patterns, range ends and string keys. Array patterns with three
+  or more elements no longer raise `TypeError`.
+- Constants in patterns are now `:value` patterns instead of `:variable`, and
+  qualified `:array` and `:find` patterns append their constant to `values`.
+- Anonymous rests are now `Pattern(:rest, [nil])` in array and hash patterns,
+  and `**nil` is `Pattern(:no_rest, [])`.
+- `value in pattern` now has explicit `true` and `false` branches, which
+  distinguishes it from `value => pattern`.
+- Variables captured by a pattern are now local reads in its guard.
+
 ## [2.0.0]
 
 - Added optional structured AST output for lexical class, module, instance

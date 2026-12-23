@@ -554,11 +554,51 @@ class ArpakaTest < Test::Unit::TestCase
 
   test "rightward pattern matches retain their single case clause" do
     pattern = AST::Pattern.new(:hash, [[AST::Pair.new(literal(:key), AST::Pattern.new(:variable, [:value]))], nil])
-    expected = AST::Case.new(AST::BareCall.new(:input), [AST::When.new([pattern], [])], nil)
+    asserted = AST::Case.new(AST::BareCall.new(:input), [AST::When.new([pattern], [])], nil)
+    tested = AST::Case.new(AST::BareCall.new(:input), [AST::When.new([pattern], [literal(true)])], [literal(false)])
 
-    ["input => {key: value}", "input in {key: value}"].each do |source|
-      assert_equal(expected, GeneratedRubyFrontend.parse(source).statements.first, source)
+    assert_equal(asserted, GeneratedRubyFrontend.parse("input => {key: value}").statements.first)
+    assert_equal(tested, GeneratedRubyFrontend.parse("input in {key: value}").statements.first)
+  end
+
+  test "qualified array and find patterns keep their constant and elements" do
+    constant = AST::Variable.new(:constant, :Point)
+    x, y, z = %i[x y z].map { |name| AST::Pattern.new(:variable, [name]) }
+    rest = AST::Pattern.new(:rest, [nil])
+    {
+      "Point[x, y, z]" => [:array, [[x, y, z], nil, [], constant]],
+      "Point(x, *, y)" => [:array, [[x], rest, [y], constant]],
+      "Point()" => [:array, [[], nil, [], constant]],
+      "Point(*, x, *)" => [:find, [rest, [x], rest, constant]],
+      "x, y, z" => [:array, [[x, y, z], nil, []]],
+      "x," => [:array, [[x], rest, []]],
+      "(Point)" => [:value, [constant]]
+    }.each do |source, (kind, values)|
+      assert_equal(AST::Pattern.new(kind, values), parse_pattern(source), source)
     end
+  end
+
+  test "hash patterns distinguish string keys and rest forms" do
+    pair = AST::Pair.new(literal(:key), AST::Pattern.new(:value, [literal(1)]))
+    {
+      '{"key": 1}' => [[pair], nil],
+      "{key: 1, **nil}" => [[pair], AST::Pattern.new(:no_rest, [])],
+      "{key: 1, **rest}" => [[pair], AST::Pattern.new(:rest, [:rest])],
+      "{**}" => [[], AST::Pattern.new(:rest, [nil])],
+      "{}" => [[], nil]
+    }.each do |source, values|
+      assert_equal(AST::Pattern.new(:hash, values), parse_pattern(source), source)
+    end
+  end
+
+  test "pattern guards read variables captured by their pattern" do
+    guard = parse_pattern("captured if captured")
+    assert_equal(AST::Pattern.new(:guard,
+      [AST::Pattern.new(:variable, [:captured]), AST::LocalRead.new(:captured)]), guard)
+  end
+
+  def parse_pattern(source)
+    GeneratedRubyFrontend.parse("case value; in #{source} then nil; end").statements.first.whens.first.patterns.first
   end
 
   test "rightward scalar patterns retain their pattern wrapper" do

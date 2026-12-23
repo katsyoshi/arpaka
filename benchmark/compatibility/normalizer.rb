@@ -365,53 +365,13 @@ module Compatibility
           method_body(values[:body], preserve_terminal_nil: method_arguments_present?(values[:arguments]))]
       when "BlockCall"
         call = arpaka(values[:call])
-        block_body = arpaka_dynamic_scope { expression_body(values[:body]) }
+        block_body = expression_body(values[:body])
         [:block, call, block_parameters(values[:parameters]), block_body]
       when "BlockParameters" then block_parameters_node(values[:kind], values[:value])
       when "Parameter"
         [:parameter, symbol(values[:kind]), values[:name].nil? ? MISSING : symbol(values[:name]), arpaka(values[:value])]
       when "Pattern"
-        kind = values[:kind].to_sym
-        normalized_kind = if kind == :variable && @arpaka_dynamic_scope_depth.to_i.positive?
-          :value
-        elsif kind == :variable && values[:values].first.is_a?(Symbol) && values[:values].first.to_s.match?(/\A[A-Z]/)
-          :value
-        else
-          kind
-        end
-        pattern_values = case kind
-        when :array
-          pre, rest, post = values[:values]
-          [Array(pre).map { |item| arpaka(item) }, arpaka_pattern_rest(rest), Array(post).map { |item| arpaka(item) }]
-        when :hash
-          pairs, rest, constant = values[:values]
-          normalized = [Array(pairs).map { |pair| arpaka(pair) }, arpaka_pattern_rest(rest)]
-          normalized << arpaka(constant) unless constant.nil?
-          normalized
-        when :find
-          pre_rest, items, post_rest = values[:values]
-          [arpaka(pre_rest), Array(items).map { |item| arpaka(item) }, arpaka(post_rest)]
-        when :rest
-          [arpaka_pattern_value(values[:values].first)]
-        when :variable
-          if @arpaka_dynamic_scope_depth.to_i.positive?
-            [[:local_write, symbol(values[:values].first), nil]]
-          elsif values[:values].first.is_a?(Symbol) && values[:values].first.to_s.match?(/\A[A-Z]/)
-            [[:constant, symbol(values[:values].first)]]
-          else
-            [symbol(values[:values].first)]
-          end
-        when :value
-          value = values[:values].first
-          [value.is_a?(Symbol) && value.to_s.match?(/\A[A-Z]/) ? [:constant, symbol(value)] : arpaka(value)]
-        when :pin
-          [arpaka(values[:values].first)]
-        when :guard, :guard_unless
-          [arpaka(values[:values].first), arpaka(values[:values].last)]
-        else
-          values[:values].map { |item| arpaka(item) }
-        end
-        [:pattern, symbol(normalized_kind), pattern_values]
+        arpaka_pattern(values[:kind].to_sym, values[:values])
       when "Index" then [:call, arpaka(values[:receiver]), false, symbol(:[]), arpaka_arguments(values[:arguments])]
       when "Control" then [:control, symbol(values[:kind]), arpaka(values[:value])]
       when "Case" then arpaka_case(values, statement)
@@ -1234,29 +1194,28 @@ module Compatibility
       case node.type
       when :ARYPTN
         constant, pre, rest, post = node.children
-        unsupported!(:rubyvm, "qualified array pattern") unless constant.nil?
-        [:pattern, symbol(:array), [rubyvm_pattern_list(pre), rubyvm_pattern_rest_node(rest), rubyvm_pattern_list(post)]]
+        [:pattern, symbol(:array), [rubyvm_pattern_list(pre), rubyvm_pattern_rest_node(rest),
+          rubyvm_pattern_list(post), rubyvm(constant)]]
       when :FNDPTN
         constant, pre_rest, values, post_rest = node.children
-        unsupported!(:rubyvm, "qualified find pattern") unless constant.nil?
-        [:pattern, symbol(:find), [rubyvm_pattern_rest_node(pre_rest, anonymous: true),
-          rubyvm_pattern_list(values), rubyvm_pattern_rest_node(post_rest, anonymous: true)]]
+        [:pattern, symbol(:find), [rubyvm_pattern_rest_node(pre_rest), rubyvm_pattern_list(values),
+          rubyvm_pattern_rest_node(post_rest), rubyvm(constant)]]
       when :HSHPTN
         constant, hash, rest = node.children
-        normalized = [rubyvm_pattern_hash(hash), rubyvm_pattern_rest_node(rest)]
-        normalized << rubyvm(constant) unless constant.nil?
-        [:pattern, symbol(:hash), normalized]
+        pairs = rubyvm_pattern_hash(hash)
+        rest = :NODE_SPECIAL_NO_NAME_REST if rest.nil? && hash && pairs.empty?
+        [:pattern, symbol(:hash), [pairs, rubyvm_pattern_rest_node(rest), rubyvm(constant)]]
       when :HASH
         list = node.children[0]
         values = list&.children&.reject(&:nil?) || []
-        if values.length == 2 && values[1].is_a?(RubyVM::AbstractSyntaxTree::Node) && values[1].type == :LASGN
+        if values.length == 2 && values[1].is_a?(RubyVM::AbstractSyntaxTree::Node) && [:LASGN, :DASGN].include?(values[1].type)
           [:pattern, symbol(:as), [rubyvm_pattern(values[0]), rubyvm_pattern(values[1])]]
         else
           unsupported!(:rubyvm, "unexpected HASH in pattern")
         end
-      when :LASGN
+      when :LASGN, :DASGN
         [:pattern, symbol(:variable), [symbol(node.children[0])]]
-      when :LVAR
+      when :LVAR, :DVAR
         [:pattern, symbol(:pin), [rubyvm(node)]]
       when :IF
         condition, pattern, fallback = node.children
@@ -1291,9 +1250,13 @@ module Compatibility
       values.each_slice(2).map { |key, value| [:pair, rubyvm(key), rubyvm_pattern(value)] }
     end
 
-    def rubyvm_pattern_rest_node(node, anonymous: false)
-      return (anonymous ? [:pattern, symbol(:rest), [nil]] : nil) if node.nil? || node == :NODE_SPECIAL_NO_NAME_REST
-      [:pattern, symbol(:rest), [rubyvm_pattern(node)]]
+    def rubyvm_pattern_rest_node(node)
+      case node
+      when nil then nil
+      when :NODE_SPECIAL_NO_NAME_REST then [:pattern, symbol(:rest), [nil]]
+      when :NODE_SPECIAL_NO_REST_KEYWORD then [:pattern, symbol(:no_rest), []]
+      else [:pattern, symbol(:rest), [symbol(node.children.fetch(0))]]
+      end
     end
 
     def rubyvm_match_capture_names(node)
@@ -1312,18 +1275,31 @@ module Compatibility
       unsupported!(:arpaka, "invalid static regexp while reading named captures")
     end
 
-    def arpaka_pattern_value(value)
-      return arpaka(value) unless value.is_a?(Symbol)
-      if @arpaka_dynamic_scope_depth.to_i.positive?
-        [:pattern, symbol(:value), [[:local_write, symbol(value), nil]]]
-      else
-        [:pattern, symbol(:variable), [symbol(value)]]
-      end
-    end
+    def arpaka_pattern(kind, values)
+      normalized = case kind
+      when :array
+        pre, rest, post, constant = values
+        [pre.map { |item| arpaka(item) }, arpaka(rest), post.map { |item| arpaka(item) }, arpaka(constant)]
+      when :find
+        pre_rest, items, post_rest, constant = values
+        [arpaka(pre_rest), items.map { |item| arpaka(item) }, arpaka(post_rest), arpaka(constant)]
+      when :hash
+        pairs, rest, constant = values
+        # RubyVM records an anonymous `**` only when there are no keys, where
+        # it separates `{**}` from `{}`. With keys it is redundant.
+        rest = nil if pairs.any? && rest&.kind == :rest && rest.values == [nil]
+        [pairs.map { |pair| arpaka(pair) }, arpaka(rest), arpaka(constant)]
+      when :rest, :variable
+        [values.first.nil? ? nil : symbol(values.first)]
+      when :pin
+        # RubyVM keeps no pin marker except on local variables.
+        return [:pattern, symbol(:value), [arpaka_expression(values.first)]] unless ast_name(values.first) == "LocalRead"
 
-    def arpaka_pattern_rest(value)
-      return nil if value.nil?
-      [:pattern, symbol(:rest), [arpaka_pattern_value(value.values.first)]]
+        [arpaka(values.first)]
+      else
+        values.map { |item| arpaka(item) }
+      end
+      [:pattern, symbol(kind), normalized]
     end
 
     def arpaka_expression(value)
@@ -1507,14 +1483,6 @@ module Compatibility
       variable_write(:global, "$-#{value.name}".to_sym, normalized_value, :arpaka)
     end
 
-    def pattern_match_expression?(expression, pattern)
-      if pattern.kind == :variable
-        ast_name(expression) == "BareCall"
-      else
-        pattern.kind == :hash && Array(pattern.values).length == 3 && !pattern.values[2].nil?
-      end
-    end
-
     def merge_text_parts(parts)
       parts.each_with_object([]) do |part, merged|
         if part.first == :text && merged.last&.first == :text &&
@@ -1596,31 +1564,11 @@ module Compatibility
     end
 
     def arpaka_case(values, statement)
-      if values[:else_body].nil? && ast_name(values[:expression]) != "Variable" &&
-          values[:whens].length == 1 &&
-          ast_name(values[:whens].first) == "When" &&
-          Array(values[:whens].first.body).empty? &&
-          Array(values[:whens].first.patterns).any? do |pattern|
-            ast_name(pattern) == "Pattern" && pattern_match_expression?(values[:expression], pattern)
-          end
-        clause = values[:whens].first
-        return [:case, arpaka(values[:expression]),
-          [[:when, Array(clause.patterns).map { |pattern| arpaka_case_pattern(pattern) }, [[:literal, true]]]],
-          [[:literal, false]]]
-      end
-
       previous = @arpaka_case_statement
       @arpaka_case_statement = statement
       [:case, arpaka(values[:expression]), values[:whens].map { |clause| arpaka(clause) }, body(values[:else_body])]
     ensure
       @arpaka_case_statement = previous
-    end
-
-    def arpaka_dynamic_scope
-      @arpaka_dynamic_scope_depth = @arpaka_dynamic_scope_depth.to_i + 1
-      yield
-    ensure
-      @arpaka_dynamic_scope_depth -= 1
     end
 
     def body_value(value)
