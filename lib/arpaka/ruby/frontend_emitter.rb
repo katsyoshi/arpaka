@@ -8,10 +8,10 @@ module Arpaka::Ruby
   class FrontendEmitter
     RuntimeBundle = Data.define(:templates)
     DETAILED_RUNTIME_BUNDLE = RuntimeBundle.new(
-      %w[frontend detailed/ast detailed/builder lexer].freeze
+      %w[frontend locations detailed/ast detailed/builder lexer].freeze
     ).freeze
     STRUCTURED_RUNTIME_BUNDLE = RuntimeBundle.new(
-      %w[frontend detailed/ast detailed/builder lexer structured].freeze
+      %w[frontend locations detailed/ast detailed/builder lexer structured].freeze
     ).freeze
 
     def emit(parser:, artifacts:, class_name:, grammar_filename:, ruby_source:,

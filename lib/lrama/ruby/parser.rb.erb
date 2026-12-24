@@ -48,7 +48,7 @@ class <%= class_name %>
     end
   end
 
-  attr_accessor :lexical_context
+  attr_accessor :lexical_context, :location_tracker
   attr_reader :parse_trace, :lookahead_token, :lookahead_value, :lookahead_state
 
   # tokens yields [token name or numeric ID, semantic value] pairs.
@@ -115,6 +115,7 @@ class <%= class_name %>
       elsif action.positive?
         @parse_trace << [:shift, token, state, action].freeze
         @lexical_context&.parser_shift(token, value, state, action)
+        @location_tracker&.shift(token)
         states << action
         values << value
 <% if hooks[:after_shift] -%>
@@ -138,6 +139,7 @@ class <%= class_name %>
       __send__(<%= hooks.fetch(:before_reduce).to_sym.inspect %>, length<%= action_argument %>)
 <% end -%>
       result = reduce(rule, values, length<%= action_argument %>)
+      @location_tracker&.reduce(length, result)
       states.pop(length)
       values.pop(length)
       lhs = YYR1[rule] - YYNTOKENS
