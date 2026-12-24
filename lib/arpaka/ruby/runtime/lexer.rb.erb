@@ -1509,7 +1509,8 @@ class Lexer
   def source_offsets(offsets, segments)
     first, last, *marker = offsets
     translate = lambda do |position|
-      derived, original = segments.reverse_each.find { |start, _| start <= position } || segments.first
+      following = segments.bsearch_index { |start, _| start > position } || segments.length
+      derived, original = segments.fetch([following - 1, 0].max)
       original + position - derived
     end
     [translate.call(first), last > first ? translate.call(last - 1) + 1 : translate.call(last), *marker]

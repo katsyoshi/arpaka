@@ -99,6 +99,9 @@ class LocationIndex
       record(node.target, offsets[0...-3])
     when AST::BlockCall
       record(node.call, offsets[0...-1])
+    when AST::BlockPass, AST::Splat
+      # An anonymous argument is one token, which also stands for its value.
+      record(node.value, offsets.last(1))
     when AST::InterpolatedString
       # %I turns its words into dynamic symbols with the same parts.
       @ranges[node.parts] ||= @ranges[node]
@@ -115,7 +118,7 @@ class LocationIndex
     when AST::BlockPass
       record(items.last, [range])
     when AST::Splat
-      record(items.last, offsets.last(items.last.value.is_a?(AST::LocalRead) && !@ranges.key?(items.last.value) ? 1 : 2))
+      record(items.last, offsets.last(2))
     end
   end
 

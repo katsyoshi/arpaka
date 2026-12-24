@@ -48,6 +48,29 @@ class SourceLocationsTest < Test::Unit::TestCase
     assert_equal([6, 10], [error.location.start_offset, error.location.end_offset])
   end
 
+  test "anonymous forwarded arguments have ranges" do
+    source = "def f(*, **, &); g(1, *, **, &); end"
+    result = GeneratedRubyFrontend.parse_with_locations(source)
+    pass = result.ast.statements.first.body.first.arguments.first
+    splat = pass.arguments.find { |argument| argument.is_a?(GeneratedRubyFrontend::AST::Splat) }
+
+    assert_equal([[22, 23], [22, 23], [29, 30]], [splat, splat.value, pass.value].map do |node|
+      span = result.location(node)
+      [span.start_offset, span.end_offset]
+    end)
+  end
+
+  test "heredoc interpolations are located on their own lines" do
+    source = "x = <<~E\n" + "    a\#{b}\n" * 50 + "E\n"
+    result = GeneratedRubyFrontend.parse_with_locations(source)
+    reads = LocationCompatibility.nodes(result.ast).grep(GeneratedRubyFrontend::AST::BareCall)
+
+    assert_equal((2..51).map { |line| [line, 7] }, reads.map do |node|
+      span = result.location(node)
+      [span.start_line, span.start_column]
+    end)
+  end
+
   test "source ranges agree with RubyVM" do
     LocationCompatibility::SOURCES.each do |source|
       assert_equal([], LocationCompatibility.mismatches(GeneratedRubyFrontend, source), source)
