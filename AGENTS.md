@@ -41,6 +41,7 @@ versions is not currently promised.
 
 - `bin/setup`: install dependencies with Bundler.
 - `RUBY_BOX=1 bundle exec rake test`: run the test suite.
+- `RUBY_BOX=1 bundle exec rake test:compatibility`: test the RubyVM comparison tool.
 - `RUBY_BOX=1 bundle exec rake`: verify generation, tests and installed packaging.
 - `RUBY_BOX=1 OUTPUT=/path/to/frontend.rb bundle exec rake ruby:generate`: generate a standalone frontend.
 - `RUBY_BOX=1 bundle exec rake ruby:check`: verify source checksums, rule mappings and frontend generation without editing artifacts.

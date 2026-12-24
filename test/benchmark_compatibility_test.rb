@@ -2,17 +2,20 @@
 
 require "json"
 require "fileutils"
+require "open3"
+require "rbconfig"
 require "tmpdir"
 
 require_relative "test_helper"
 require_relative "generated_frontend_helper"
+require_relative "rubyvm_reference_helper"
 require_relative "../benchmark/compatibility"
 
 class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_source_encoding_comment_applies_to_string_literals
     source = "# encoding: US-ASCII\n[\"abstract_unit\", \"\\xFC\"]"
     normalizer = Compatibility::Normalizer.new
-    expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+    expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
     actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
 
     assert_equal(expected, actual)
@@ -22,12 +25,12 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
     normalizer = Compatibility::Normalizer.new
 
     empty = "<<TEXT\nTEXT\n"
-    expected_empty = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(empty).children.fetch(2))
+    expected_empty = normalizer.rubyvm(RubyVMReference.parse(empty).children.fetch(2))
     actual_empty = normalizer.arpaka(GeneratedRubyFrontend.parse(empty)).fetch(1).fetch(0)
     assert_equal expected_empty, actual_empty
 
     source = "$🚀 = 0"
-    expected_symbol = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+    expected_symbol = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
     actual_symbol = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
     assert_equal expected_symbol, actual_symbol
   end
@@ -35,7 +38,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_preserves_command_call_unary_plus_precedence
     normalizer = Compatibility::Normalizer.new
     source = "srand +big && $counter >> 1"
-    expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+    expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
     actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
     assert_equal expected, actual
   end
@@ -43,7 +46,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_compatibility_runner_normalizes_crlf_input
     normalizer = Compatibility::Normalizer.new
     source = "<<TEXT\r\none\r\ntwo\r\nTEXT\r\n"
-    expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+    expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
     normalized_source = source.gsub("\r\n", "\n")
     actual = normalizer.arpaka(GeneratedRubyFrontend.parse(normalized_source)).fetch(1).fetch(0)
 
@@ -67,7 +70,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       "first\nBEGIN { 2 }"
     ]
     sources.each do |source|
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+      expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source))
 
       assert_equal expected, actual, source
@@ -77,7 +80,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_multiple_assignment_preserves_anonymous_rest
     normalizer = Compatibility::Normalizer.new
     ["first, * = values", "first, *, last = values", "* = values", "*, last = values"].each do |source|
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+      expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
       assert_equal expected, actual, source
     end
@@ -86,7 +89,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_legacy_octal_integer_literals
     normalizer = Compatibility::Normalizer.new
     ["0132", "0_132", "-077", "[0, 00, 0123, 123, 0.125, 0e2]"].each do |source|
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+      expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
       assert_equal expected, actual, source
     end
@@ -96,7 +99,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_anonymous_rest_forwarding_preserves_positional_arguments
     normalizer = Compatibility::Normalizer.new
     ["def f(*); g(*); end", "def f(*, **); g(*, **); end", "def f(*); g(1, *); end"].each do |source|
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+      expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
       assert_equal expected, actual, source
     end
@@ -105,7 +108,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_destructured_method_parameters_match_rubyvm
     normalizer = Compatibility::Normalizer.new
     source = "def f((first, second)); first; end"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -114,7 +117,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_destructured_singleton_method_parameters_match_rubyvm
     normalizer = Compatibility::Normalizer.new
     source = "def self.f((first, second)); first; end"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -123,7 +126,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_destructured_singleton_method_parameters_resolve_outer_locals_in_blocks
     normalizer = Compatibility::Normalizer.new
     source = "def self.f((first, second)); values.each { |value| second&.include?(value) }; end"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -132,7 +135,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_multiple_assignment_preserves_named_rest_and_post_targets
     normalizer = Compatibility::Normalizer.new
     ["first, *rest = values", "first, *rest, last = values", "*rest = values", "*rest, last = values"].each do |source|
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+      expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
       assert_equal expected, actual, source
     end
@@ -141,7 +144,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_block_destructured_rest_targets_match_rubyvm
     normalizer = Compatibility::Normalizer.new
     source = "values.each { |(key, value), memo| memo }"
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
 
       assert_equal normalizer.rubyvm(tree.children.fetch(2)),
         normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0), source
@@ -149,8 +152,8 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
 
   def test_regexp_character_classes_preserve_interpolation
     normalizer = Compatibility::Normalizer.new
-    ['/a[#{value}]b/', '/[#{separator}] */n', '/[#{head}]#{tail}/', '/[\#{literal}]/'].each do |source|
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+    ['/a[#{value}]b/', '/[#{separator}] */n', '/[#{head}]#{tail}/', '/[\#{name}]/'].each do |source|
+      expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
       assert_equal expected, actual, source
     end
@@ -159,7 +162,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_interpolated_regexp_decodes_slash_delimiter_escapes
     normalizer = Compatibility::Normalizer.new
     [' /a\/#{value}/', '/#{value}\/tail/', '/[\/]#{value}/', '/\\\\\/#{value}/'].each do |source|
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+      expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
       assert_equal expected, actual, source
     end
@@ -170,7 +173,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_interpolated_regexp_supports_shorthand_references
     normalizer = Compatibility::Normalizer.new
     source = %q{/^#$`\K(\S)/x}
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0), source
@@ -185,7 +188,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       "defined?(@a && @b) && check",
       "token != false && defined?(protect_against_forgery?) && protect_against_forgery? && (token || !defined?(embed_authenticity_token?) || embed_authenticity_token?)"
     ].each do |source|
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+      expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
       assert_equal expected, actual, source
     end
@@ -195,7 +198,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
     normalizer = Compatibility::Normalizer.new
     ['"#{__LINE__}"', '/#{__LINE__}/', '%W[#{__LINE__}]', '"#{"#{__LINE__}"}"', "\"text\n\#{\n__LINE__}\""].each do |expression|
       source = "\n\n" + expression
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+      expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
       assert_equal expected, actual, source
     end
@@ -208,7 +211,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       '"#{"foo"}"',
       '"prefix#{"middle"}suffix"'
     ].each do |source|
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+      expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
       assert_equal expected, actual, source
     end
@@ -232,7 +235,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       '"foo#{value}"',
       '"#{value}bar"'
     ].each do |source|
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+      expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
       assert_equal expected, actual, source
     end
@@ -244,7 +247,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       "system(*%w[bundle exec], plugin_path, *args, out: output)",
       "system(*%w[bundle install], out: output)"
     ].each do |source|
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+      expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
       assert_equal expected, actual, source
     end
@@ -256,7 +259,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       "VALUES = [head, *%w[first second]].freeze",
       "VALUES = [*heads, *%w[first second]].freeze"
     ].each do |source|
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false).children.fetch(2))
+      expected = normalizer.rubyvm(RubyVMReference.parse(source, keep_script_lines: false).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
 
       assert_equal expected, actual, source
@@ -266,18 +269,18 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_no_space_splat_arguments_match_rubyvm
     normalizer = Compatibility::Normalizer.new
     ['"Ruby".unpack *"ao"', '$ruby.object_id.coerce +2018', '->x { x +1 }'].each do |source|
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
 
       assert_equal normalizer.rubyvm(tree.children.fetch(2)),
         normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0), source
     end
     source = 's = ""; s *""'
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)), source
 
     source = 's = 1; ->x { x +1; s +3 }'
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)), source
   end
@@ -285,7 +288,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_numbered_parameters_in_lambdas_match_rubyvm
     normalizer = Compatibility::Normalizer.new
     ["-> { _1 }", "-> { _1 + _2 }"].each do |source|
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
       rubyvm = normalizer.rubyvm(tree.children.fetch(2))
       arpaka = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
 
@@ -296,7 +299,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_lambdas_capture_outer_local_reads
     normalizer = Compatibility::Normalizer.new
     source = "i = 1; f = [[i]]; -> { f[0] }"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source))
@@ -305,7 +308,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_lambdas_resolve_implicit_it_reads
     normalizer = Compatibility::Normalizer.new
     source = "CONTEXT = -> { it }"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -314,7 +317,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_singleton_class_bodies_do_not_capture_outer_block_locals
     normalizer = Compatibility::Normalizer.new
     source = "values.each { |singleton_class| class << singleton_class; singleton_class.send(:value); end }"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -323,7 +326,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_empty_parenthesized_expression_is_nil
     normalizer = Compatibility::Normalizer.new
     source = "value = ()"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -332,7 +335,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_receiver_case_equality_keeps_outer_ternary
     normalizer = Compatibility::Normalizer.new
     source = "String.===(value = 1) ? value : nil"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -341,7 +344,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_unwraps_single_command_expression_arguments
     normalizer = Compatibility::Normalizer.new
     source = "defined? x = (abort exit exit!)"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -350,7 +353,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_flattens_sequence_nodes_in_conditional_bodies
     normalizer = Compatibility::Normalizer.new
     source = "if condition; first; second; end"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -359,7 +362,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_preserves_parenthesized_sequence_in_conditional_bodies
     normalizer = Compatibility::Normalizer.new
     ["(first; second) if condition", "begin first; second; end if condition"].each do |source|
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
 
       assert_equal normalizer.rubyvm(tree.children.fetch(2)),
         normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0), source
@@ -376,7 +379,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
         ultimate program
       end if you != program
     RUBY
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -391,7 +394,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
         end
       end if you != program
     RUBY
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -400,7 +403,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_named_implicit_block_parameter_matches_rubyvm
     normalizer = Compatibility::Normalizer.new
     ["values.map { it }", "values.map { @it[+it] }", "it { it(it) { it } }"].each do |source|
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
       rubyvm = normalizer.rubyvm(tree.children.fetch(2))
       arpaka = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
 
@@ -411,7 +414,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_top_level_local_reads_before_assignment_remain_bare_calls
     normalizer = Compatibility::Normalizer.new
     source = "*It = *it; it, it = it"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
     rubyvm = normalizer.rubyvm(tree.children.fetch(2))
     arpaka = normalizer.arpaka(GeneratedRubyFrontend.parse(source))
 
@@ -421,7 +424,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_program_name_is_a_global_variable_not_a_regexp_capture
     normalizer = Compatibility::Normalizer.new
     ["$0", "$0 = 'program'", "[$0, $1, $10]"].each do |source|
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+      expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
       assert_equal expected, actual, source
     end
@@ -439,7 +442,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       "outer(inner() do; work; end)",
       "outer inner() { work }"
     ].each do |source|
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+      expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
       assert_equal expected, actual, source
     end
@@ -471,7 +474,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_splat_tail_keeps_positional_and_keyword_arguments_together
     normalizer = Compatibility::Normalizer.new
     source = "tag_string(name, *args, options, escape: escape)"
-    expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+    expected = normalizer.rubyvm(RubyVMReference.parse(source).children.fetch(2))
     actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
 
     assert_equal expected, actual
@@ -508,7 +511,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       "items.each { |first, *rest, last| [first, rest, last] }",
       "items.each { |first:, **keywords, &block| [first, keywords, block] }"
     ].each do |source|
-      rubyvm = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false).children.fetch(2))
+      rubyvm = normalizer.rubyvm(RubyVMReference.parse(source, keep_script_lines: false).children.fetch(2))
       arpaka = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
       assert_equal rubyvm, arpaka, source
     end
@@ -517,7 +520,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_preserves_parenthesized_block_rest_parameters
     normalizer = Compatibility::Normalizer.new
     source = "request.cookies_rotations.signed.each do |(*secrets)|; options = secrets.extract_options!; end"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
     expected = normalizer.rubyvm(tree.children.fetch(2))
     actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
 
@@ -532,7 +535,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       "def f; super(1, *args, **keywords, &block); end",
       "def f; super { |value| value }; end"
     ].each do |source|
-      rubyvm = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false).children.fetch(2))
+      rubyvm = normalizer.rubyvm(RubyVMReference.parse(source, keep_script_lines: false).children.fetch(2))
       arpaka = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1)
       assert_equal [rubyvm], arpaka, source
     end
@@ -561,7 +564,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_static_regexp_escapes_like_rubyvm
     normalizer = Compatibility::Normalizer.new
     ["%r{\\/}", "%r(foo\\/bar)"].each do |source|
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
       assert_equal normalizer.rubyvm(tree.children.fetch(2)),
         normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0), source
     end
@@ -570,7 +573,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_preserves_binary_precedence_after_defined_expression
     normalizer = Compatibility::Normalizer.new
     source = "!defined?(value) || fallback"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -579,7 +582,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_preserves_double_negated_defined_expression_precedence
     normalizer = Compatibility::Normalizer.new
     source = "!!defined?(value) && fallback"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -588,7 +591,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_preserves_unless_defined_logical_condition
     normalizer = Compatibility::Normalizer.new
     source = "unless defined?(ActiveRecord) && defined?(FixtureSet); setup; end"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -597,7 +600,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_preserves_singleton_method_required_arguments
     normalizer = Compatibility::Normalizer.new
     ["def self.===(other); other; end", "def self.f(a, b); [a, b]; end"].each do |source|
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
       rubyvm = normalizer.rubyvm(tree.children.fetch(2))
       arpaka = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
 
@@ -608,7 +611,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_preserves_repeated_regexp_escape_backslashes
     normalizer = Compatibility::Normalizer.new
     source = "%r{\\\\/}"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -616,7 +619,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
 
   def test_normalizes_static_dregx_as_a_static_regexp
     normalizer = Compatibility::Normalizer.new
-    node = RubyVM::AbstractSyntaxTree.parse("/#{'x'}\\//", keep_script_lines: false).children.fetch(2)
+    node = RubyVMReference.parse("/#{'x'}\\//", keep_script_lines: false).children.fetch(2)
 
     assert_equal [:regexp, "782f", 0, "US-ASCII"], normalizer.rubyvm(node)
   end
@@ -624,7 +627,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_static_dregx_text_parts_like_arpaka
     normalizer = Compatibility::Normalizer.new
     source = %q{AUTH_SCHEME_REGEX = /^([0-9A-Za-z!\#$%&'*+\-.^_`|~]+)\s+/}
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -633,7 +636,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_preserves_splat_case_patterns
     normalizer = Compatibility::Normalizer.new
     source = "case name; when *Relation::MULTI_VALUE_METHODS; value; end"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -642,7 +645,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_unwraps_single_statement_begin_expression_in_binary_operands
     normalizer = Compatibility::Normalizer.new
     source = "value = fallback || begin result if ready; end"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -651,7 +654,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_nested_destructured_block_targets_match_rubyvm
     normalizer = Compatibility::Normalizer.new
     source = "values.each_with_object([[], {}]).with_index { |(c, (s, b)), i| [c, s, b, i] }"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -660,7 +663,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_preserves_single_destructured_block_parameter
     normalizer = Compatibility::Normalizer.new
     source = "rows.map { |(value)| type.deserialize(value) }"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -669,7 +672,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_preserves_unary_minus_exponent_precedence
     normalizer = Compatibility::Normalizer.new
     ["-2 ** 63", "(-2) ** 63", "-(2 ** 63)"].each do |source|
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
 
       assert_equal normalizer.rubyvm(tree.children.fetch(2)),
         normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0), source
@@ -679,7 +682,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_attaches_argument_receiver_blocks_to_the_outer_call
     normalizer = Compatibility::Normalizer.new
     source = 'tmp_yaml ["empty", "yml"], { "_fixture" => { "class_name" => "Foo" } }.to_yaml do |t| t end'
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -688,7 +691,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_groups_arguments_after_dynamic_splats_like_rubyvm
     normalizer = Compatibility::Normalizer.new
     source = 'draw self.class.ffmpeg_path, *Shellwords.split(input), "-i", file.path, *Shellwords.split(output), "-", &block'
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -697,7 +700,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_flattens_begin_statements_inside_block_bodies
     normalizer = Compatibility::Normalizer.new
     source = "fork do\n  before\n  begin\n    inside\n    after\n  end\n  finish\nend"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -706,7 +709,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_hyphenated_global_variables
     normalizer = Compatibility::Normalizer.new
     source = "$-I.each do |path| path end"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -715,7 +718,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_hyphenated_global_variable_writes
     normalizer = Compatibility::Normalizer.new
     source = "$-v = $-w = false"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -724,7 +727,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_pattern_match_expressions_as_boolean_cases
     normalizer = Compatibility::Normalizer.new
     source = "value in Integer"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -733,7 +736,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_shorthand_instance_variable_interpolation_in_regexps
     normalizer = Compatibility::Normalizer.new
     source = %q{/\A#{file}:#@line\z/}
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -742,7 +745,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_shorthand_backreference_interpolation
     normalizer = Compatibility::Normalizer.new
     source = %q{"wrap_#$1"}
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -751,7 +754,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_shorthand_program_name_interpolation
     normalizer = Compatibility::Normalizer.new
     source = %q{"Usage: #$0"}
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -760,7 +763,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_shorthand_global_interpolation_in_strings
     normalizer = Compatibility::Normalizer.new
     source = %q{"prefix #$o.#$/"}
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -769,7 +772,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_special_global_interpolation_in_strings
     normalizer = Compatibility::Normalizer.new
     source = %q{?0?"\\\\#$&$|":""}
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -778,7 +781,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_dynamic_symbols_merge_static_string_parts
     normalizer = Compatibility::Normalizer.new
     source = %q{:"#{?c}h#{value}"}
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -788,7 +791,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
     normalizer = Compatibility::Normalizer.new
     source = %q{"#{ p
       s}"}
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -797,7 +800,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_end_data_marker_stops_frontend_parsing
     normalizer = Compatibility::Normalizer.new
     source = "puts 1\n__END__\nputs 2\n"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -806,7 +809,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_shorthand_instance_interpolation_in_strings
     normalizer = Compatibility::Normalizer.new
     source = %q{"#@tmp/foo"}
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -859,7 +862,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
         "end",
       'outer inner() { work }'
     ].each do |source|
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
 
       assert_equal normalizer.rubyvm(tree.children.fetch(2)),
         normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0), source
@@ -869,7 +872,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_static_interpolated_strings_as_strings
     normalizer = Compatibility::Normalizer.new
     source = '"hello"'
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
     node = Class.new do
       define_singleton_method(:name) { "AST::InterpolatedString" }
       define_method(:members) { [:parts] }
@@ -904,7 +907,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       "raise FirstError rescue raise SecondError",
       "begin; raise FirstError; rescue SecondError; 1; end"
     ].each do |source|
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
       rubyvm = normalizer.rubyvm(tree.children.fetch(2))
       arpaka = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
       assert_equal rubyvm, arpaka, source
@@ -917,7 +920,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       "def f; case options; when FalseClass; nil; end; end",
       "def f; result = case options; when FalseClass; nil; end; end"
     ].each do |source|
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false).children.fetch(2))
+      expected = normalizer.rubyvm(RubyVMReference.parse(source, keep_script_lines: false).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
 
       assert_equal expected, actual, source
@@ -930,7 +933,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       "-> { case options; when FalseClass; nil; end }",
       "foo do; case options; when FalseClass; nil; end; end"
     ].each do |source|
-      expected = normalizer.rubyvm(RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false).children.fetch(2))
+      expected = normalizer.rubyvm(RubyVMReference.parse(source, keep_script_lines: false).children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
 
       assert_equal expected, actual, source
@@ -943,7 +946,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       "def f; raise FirstError rescue raise SecondError; end",
       "def f\n  raise FirstError\nrescue\n  raise SecondError\nend"
     ].each do |source|
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
       rubyvm = normalizer.rubyvm(tree.children.fetch(2))
       arpaka = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
 
@@ -954,7 +957,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_multiline_bare_rescue_shape_as_rubyvm_modifier
     normalizer = Compatibility::Normalizer.new
     source = "begin i=STDIN.read_nonblock(1000);;rescue\nIO::WaitReadable;i=nil;end"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -963,7 +966,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_multiline_ternary_rescue_as_a_full_rescue
     normalizer = Compatibility::Normalizer.new
     source = "values.map { |value| (((time = Time.iso8601(value)) > Time.now) ? time.to_i:\n$')rescue nil }"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -972,7 +975,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_attaches_gsub_block_after_character_multiplication
     normalizer = Compatibility::Normalizer.new
     source = %q{?.. *(b.size).gsub(/./) { b }.rstrip}
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -981,7 +984,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_parses_receiver_operator_method_with_adjacent_argument
     normalizer = Compatibility::Normalizer.new
     source = "l=[]; def l.-a; a; end; def l.+a; a; end"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source))
@@ -990,7 +993,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_receiver_minus_call_before_unary_minus
     normalizer = Compatibility::Normalizer.new
     source = "Description from Ky.\n----------\nWhat"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -999,7 +1002,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_preserves_long_unary_chains_before_date_like_binary_expressions
     normalizer = Compatibility::Normalizer.new
     source = "Description from Ky.\n----------\nWhat\n\nDemo\n----------\n\n    2020-03-25"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source))
@@ -1008,7 +1011,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_preserves_unary_float_after_a_conditional_separator
     normalizer = Compatibility::Normalizer.new
     source = "How to Get Demo Started if not for path in ENV\n-\n1.1\nnext __LINE__\nend"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -1017,7 +1020,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_terminal_nil_in_rescue_body_conditionals
     normalizer = Compatibility::Normalizer.new
     source = "def f; if object; object; elsif condition; nil; else; value; end; rescue NameError; nil; end"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
 
     assert_equal normalizer.rubyvm(tree.children.fetch(2)),
       normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
@@ -1030,7 +1033,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       "def method_missing(...)\n  nil\nend",
       "def f(*)\n  nil\nend"
     ].each do |source|
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
 
       assert_equal normalizer.rubyvm(tree.children.fetch(2)),
         normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0), source
@@ -1045,7 +1048,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       "def f(argument); @value = condition ? value : nil; end",
       "values.map { |value| condition ? nil : value }"
     ].each do |source|
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
 
       assert_equal normalizer.rubyvm(tree.children.fetch(2)),
         normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0), source
@@ -1053,7 +1056,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   end
 
   def test_normalizes_qualified_declaration_names_like_arpaka
-    tree = RubyVM::AbstractSyntaxTree.parse("class ActionCable::Loader; end", keep_script_lines: false)
+    tree = RubyVMReference.parse("class ActionCable::Loader; end", keep_script_lines: false)
     normalized = Compatibility::Normalizer.new.rubyvm(tree.children.fetch(2))
 
     assert_equal :constant, normalized.fetch(1).fetch(0)
@@ -1063,7 +1066,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_normalizes_qualified_expression_names_like_arpaka
     normalizer = Compatibility::Normalizer.new
     ["Zeitwerk::Loader", "Zeitwerk::Loader.eager_load_all", "ActionCable::Server::Base"].each do |source|
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
       normalized = normalizer.rubyvm(tree.children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
 
@@ -1077,7 +1080,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       "assert_pattern { @params => { person: }; person }",
       "assert_pattern { @params => { person: { age:, **rest } }; [age, rest] }"
     ].each do |source|
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
       expected = normalizer.rubyvm(tree.children.fetch(2))
       actual = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
 
@@ -1119,7 +1122,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   def test_preserves_qualified_constant_write_receivers
     normalizer = Compatibility::Normalizer.new
     ["A::B = 1", "A::B::C = 1", "::A::B = 1"].each do |source|
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
       rubyvm = normalizer.rubyvm(tree.children.fetch(2))
       arpaka = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
 
@@ -1131,7 +1134,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
     normalizer = Compatibility::Normalizer.new
     ["@value += 1", "@@value += 1", "$value += 1", "Value += 1",
       "@value ||= 1", "@@value ||= 1", "$value ||= 1", "Value ||= 1"].each do |source|
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
       rubyvm = normalizer.rubyvm(tree.children.fetch(2))
       arpaka = normalizer.arpaka(GeneratedRubyFrontend.parse(source)).fetch(1).fetch(0)
 
@@ -1181,13 +1184,22 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
     Compatibility::Runner.new(ruby_source: nil, corpora: [["test", __FILE__]], frontend: __FILE__)
   end
 
-  def omit_ractor_test
-    omit "Ractor compatibility tests are opt-in; set ARPAKA_RUN_RACTOR_TESTS=1" unless
-      ENV["ARPAKA_RUN_RACTOR_TESTS"] == "1"
+  # Ruby 4.0 cannot create a Ruby Box after a Ractor has started in the same
+  # process, nor require a library from a Ractor while Ruby Box is enabled. The
+  # comparison therefore runs in its own process without Ruby Box, as in CI.
+  def run_without_box(directory, corpus:, frontend:, reference:, parallel:, threads:)
+    report = File.join(directory, "#{parallel}.jsonl")
+    _, error, status = Open3.capture3({ "RUBY_BOX" => nil }, RbConfig.ruby, "-W0",
+      File.expand_path("../benchmark/compatibility.rb", __dir__),
+      "--corpus", "fixture=#{corpus}", "--frontend", frontend, "--reference-cache", reference,
+      "--parallel", parallel.to_s, "--threads", threads.to_s, "--report", report)
+    # Exit status 1 reports mismatches, which the callers inspect.
+    assert_include([0, 1], status.exitstatus, error)
+    File.readlines(report).map { |line| JSON.parse(line, max_nesting: false) }
+      .select { |record| record.fetch("type") == "file" }
   end
 
   def test_ractor_checks_fixture_with_pre_generated_frontend
-    omit_ractor_test
     ruby_source = File.expand_path("../vendor/ruby", __dir__)
     Dir.mktmpdir("compatibility-test-") do |directory|
       frontend = File.join(directory, "frontend.rb")
@@ -1203,7 +1215,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
         ruby_source: ruby_source, class_name: "CompatibilityFrontend"))
       records = source_files.map do |source_file|
         source = File.binread(source_file).force_encoding(Encoding::UTF_8)
-        tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+        tree = RubyVMReference.parse(source, keep_script_lines: false)
         normalized = Compatibility::Normalizer.new.rubyvm(tree.children.fetch(2))
         normalized = [:sequence, normalized.nil? ? [] : [normalized]] unless normalized.is_a?(Array) && normalized.first == :sequence
         {
@@ -1214,14 +1226,8 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       end
       File.write(reference, records.map { |record| JSON.generate(record) }.join("\n") + "\n")
 
-      results, = Compatibility::Runner.new(
-        ruby_source: ruby_source,
-        corpora: [["fixture", corpus]],
-        frontend: frontend,
-        reference_cache: reference,
-        parallel: :ractor,
-        threads: 2
-      ).run
+      results = run_without_box(directory, corpus: corpus, frontend: frontend, reference: reference,
+        parallel: :ractor, threads: 2)
 
       assert_equal source_files.length, results.length
       results.each do |result|
@@ -1244,7 +1250,7 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       class_name = "A::B::Parser"
       File.write(frontend, Arpaka.generate(ruby_source: ruby_source, class_name: class_name))
       source = File.binread(source_file).force_encoding(Encoding::UTF_8)
-      tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+      tree = RubyVMReference.parse(source, keep_script_lines: false)
       normalized = Compatibility::Normalizer.new.rubyvm(tree.children.fetch(2))
       normalized = [:sequence, normalized.nil? ? [] : [normalized]] unless normalized.is_a?(Array) && normalized.first == :sequence
       File.write(reference, JSON.generate(
@@ -1268,7 +1274,6 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
   end
 
   def test_ractor_frontend_class_resolution_matches_thread_frontend
-    omit_ractor_test
     ruby_source = File.expand_path("../vendor/ruby", __dir__)
     source = <<~RUBY
       class ActionCable::Loader
@@ -1292,16 +1297,15 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       File.write(file, source)
       FileUtils.cp(file, File.join(corpus, "loader.rb"))
       normalized = Compatibility::Normalizer.new.rubyvm(
-        RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false).children.fetch(2))
+        RubyVMReference.parse(source, keep_script_lines: false).children.fetch(2))
       normalized = [:sequence, normalized.nil? ? [] : [normalized]] unless normalized.is_a?(Array) && normalized.first == :sequence
       File.write(reference, JSON.generate(
         "type" => "reference", "corpus" => "fixture", "path" => "loader.rb",
         "sha256" => Digest::SHA256.hexdigest(source), "status" => "ok", "tree" => normalized) + "\n")
 
       results = %i[thread ractor].map do |parallel|
-        Compatibility::Runner.new(
-          ruby_source: ruby_source, corpora: [["fixture", corpus]], frontend: frontend,
-          reference_cache: reference, parallel: parallel, threads: 1).run.first
+        run_without_box(directory, corpus: corpus, frontend: frontend, reference: reference,
+          parallel: parallel, threads: 1)
       end
 
       assert_equal results.fetch(0).map { |result| result.fetch("status") },
