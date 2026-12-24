@@ -215,7 +215,10 @@ class Lexer
     "__ENCODING__" => :keyword__ENCODING__
   }.freeze
 
-  OPERATORS = %w[[]= [] ... .. <=> === == != =~ !~ >= <= && || << >> ** => :: &. -> += -= *= /= %= **= <<= >>= &&= ||= |= &= ^=].freeze
+  # Operators by their first byte. Longer ones come first, so that the first
+  # match is the longest.
+  OPERATORS = %w[[]= [] ... .. <=> === == != =~ !~ >= <= && || << >> ** => :: &. -> += -= *= /= %= **= <<= >>= &&= ||= |= &= ^=]
+    .sort_by { |operator| -operator.bytesize }.group_by(&:ord).each_value(&:freeze).freeze
   OP_TOKENS = {
     "**" => :tPOW, "<=>" => :tCMP, "==" => :tEQ, "===" => :tEQQ,
     "!=" => :tNEQ, ">=" => :tGEQ, "<=" => :tLEQ, "&&" => :tANDOP,
@@ -303,6 +306,31 @@ class Lexer
         @column += 1
       end
     end
+  end
+
+  # Moves to a position on the same line. Callers must not pass a newline, which
+  # only `advance` handles.
+  def move_to(index)
+    @column += index - @index
+    @index = index
+  end
+
+  def skip_to_line_end
+    move_to(@source.byteindex("\n", @index) || @source.bytesize)
+  end
+
+  def skip_blanks
+    index = @index
+    while (value = @source.getbyte(index)) && (value == 32 || value == 9 || value.between?(11, 13))
+      index += 1
+    end
+    move_to(index)
+  end
+
+  def skip_identifier
+    index = @index
+    index += 1 while identifier_byte?(@source.getbyte(index))
+    move_to(index)
   end
 
   # The bodies of a line's heredocs have been read when the line ends.
@@ -403,9 +431,7 @@ class Lexer
 
   def skip_space_and_comments
     loop do
-      while [9, 11, 12, 13, 32].include?(byte)
-        advance
-      end
+      skip_blanks
       if byte == 92 && byte(1) == 10
         advance(2)
         next
@@ -416,7 +442,7 @@ class Lexer
       end
       break unless byte == 35
       advance
-      advance while !eof? && byte != 10
+      skip_to_line_end
     end
   end
 
@@ -431,12 +457,12 @@ class Lexer
     start = @index
     line = @line
     loop do
-      advance while !eof? && byte != 10
+      skip_to_line_end
       fail!("embedded document meets end of file", start, line, 0) if eof?
       advance
       break if embedded_document?(@index, "=end")
     end
-    advance while !eof? && byte != 10
+    skip_to_line_end
     # The newline before the comment already ended the previous statement.
     advance if byte == 10
   end
@@ -674,9 +700,7 @@ class Lexer
   end
 
   def identifier_token(start)
-    while identifier_byte?(byte)
-      advance
-    end
+    skip_identifier
     word = @source.byteslice(start, @index - start).force_encoding(Encoding::UTF_8)
     if word == "__END__" && end_data_marker?(start)
       @index = @source.bytesize
@@ -840,7 +864,7 @@ class Lexer
       advance while byte && byte.between?(48, 57)
       return [:tNTH_REF, @source.byteslice(start + 1, @index - start - 1).to_i]
     end
-    advance while identifier_byte?(byte)
+    skip_identifier
     text = @source.byteslice(start, @index - start)
     token = marker == 36 ? :tGVAR : (text.start_with?("@@") ? :tCVAR : :tIVAR)
     [token, text.to_sym]
@@ -935,8 +959,18 @@ class Lexer
     end
   end
 
-  def append_source_character(result)
-    result << source_character
+  # Appends the current character and the ones after it that no literal treats
+  # specially.
+  def append_source_characters(result, closing = nil, opening = nil)
+    return result << source_character if byte == 10
+
+    index = @index + 1
+    while (value = @source.getbyte(index)) && value != 10 && value != 92 && value != 35 &&
+        value != closing && value != opening
+      index += 1
+    end
+    result << @source.byteslice(@index, index - @index).force_encoding(Encoding::UTF_8)
+    move_to(index)
   end
 
   def symbol_or_colon(start)
@@ -985,7 +1019,7 @@ class Lexer
         content = source_string
         tokens.concat(shorthand_interpolation_tokens(start, length))
       else
-        append_source_character(content)
+        append_source_characters(content, quote)
       end
     end
     fail!("unterminated literal", start)
@@ -1004,7 +1038,7 @@ class Lexer
       elsif value == 35 && interpolate && byte(1) == 123
         fail!("string interpolation cannot be represented by the AST", start)
       else
-        append_source_character(result)
+        append_source_characters(result, quote)
       end
     end
     fail!("unterminated literal", start)
@@ -1361,7 +1395,7 @@ class Lexer
       else
         depth += 1 if value == paired_opening
         depth -= 1 if value == closing && depth.positive?
-        append_source_character(content)
+        content << source_character
         word_started = true
       end
     end
@@ -1382,7 +1416,7 @@ class Lexer
       else
         depth += 1 if value == opening
         depth -= 1 if value == closing && depth.positive?
-        append_source_character(result)
+        append_source_characters(result, closing, opening)
       end
     end
     fail!("unterminated percent literal", start)
@@ -1416,7 +1450,7 @@ class Lexer
       else
         depth += 1 if value == opening
         depth -= 1 if value == closing && depth.positive?
-        append_source_character(result)
+        append_source_characters(result, closing, opening)
       end
     end
     fail!("unterminated percent literal", start)
@@ -1448,7 +1482,7 @@ class Lexer
         literal = source_string
         tokens.concat(shorthand_interpolation_tokens(start, length))
       else
-        append_source_character(literal)
+        append_source_characters(literal)
       end
     end
     tokens << [:tSTRING_CONTENT, literal] unless literal.empty?
@@ -1617,7 +1651,7 @@ class Lexer
       advance
     else
       delimiter_start = @index
-      advance while identifier_byte?(byte)
+      skip_identifier
       delimiter = @source.byteslice(delimiter_start, @index - delimiter_start)
     end
     fail!("invalid heredoc identifier", start) if delimiter.empty?
@@ -1649,7 +1683,7 @@ class Lexer
     line_starts = []
     loop do
       line_start = @index
-      advance while !eof? && byte != 10
+      skip_to_line_end
       line = @source.byteslice(line_start, @index - line_start)
       line_without_cr = line.delete_suffix("\r")
       terminator = indent ? line_without_cr.sub(/\A[ \t]*/, "") : line_without_cr
@@ -1703,7 +1737,7 @@ class Lexer
       advance(2)
       return [value == "-@" ? :tUMINUS : :tUPLUS, value]
     end
-    text = OPERATORS.sort_by { |operator| -operator.bytesize }.find do |operator|
+    text = OPERATORS[byte]&.find do |operator|
       next false if ["[]", "[]="].include?(operator) && start.positive? &&
         [9, 10, 11, 12, 13, 32].include?(@source.getbyte(start - 1)) &&
         ![:keyword_def, :keyword_alias].include?(@previous) &&
