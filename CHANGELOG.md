@@ -3,6 +3,9 @@
 - Sped up the lexer of generated frontends. Identifiers, blanks, comments and
   literal bodies are read in runs, and operators are looked up by their first
   byte. ASTs, locations and errors are unchanged.
+- Generated Ruby frontends no longer record every parser and lexer step, which
+  took time and memory. Parsers from `Lrama::Ruby` still record `parse_trace`;
+  set `record_trace = false` to turn it off.
 
 ## [2.1.0]
 

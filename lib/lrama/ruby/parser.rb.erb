@@ -49,6 +49,8 @@ class <%= class_name %>
   end
 
   attr_accessor :lexical_context, :location_tracker
+  # Set to false to parse without recording `parse_trace`, which is then nil.
+  attr_writer :record_trace
   attr_reader :parse_trace, :lookahead_token, :lookahead_value, :lookahead_state
 
   # tokens yields [token name or numeric ID, semantic value] pairs.
@@ -59,7 +61,7 @@ class <%= class_name %>
       raise ArgumentError, "Expected parser parameters <%= parameters.join(", ") %>"
     end
 <% end -%>
-    @parse_trace = []
+    trace = @parse_trace = @record_trace == false ? nil : []
     states = [0]
     values = []
     lookahead = nil
@@ -94,7 +96,7 @@ class <%= class_name %>
             raise ArgumentError, "Each token must be a [name or ID, value] pair"
           end
           token, value = pair
-          @parse_trace << [:read, token, state].freeze
+          trace << [:read, token, state].freeze if trace
           @lookahead_token = token
           @lookahead_value = value
           @lookahead_state = state
@@ -113,7 +115,7 @@ class <%= class_name %>
         rule = YYDEFACT[state]
         raise ParseError.new(token, state) if rule.zero?
       elsif action.positive?
-        @parse_trace << [:shift, token, state, action].freeze
+        trace << [:shift, token, state, action].freeze if trace
         @lexical_context&.parser_shift(token, value, state, action)
         @location_tracker&.shift(token)
         states << action
@@ -133,7 +135,7 @@ class <%= class_name %>
       end
 
       length = YYR2[rule]
-      @parse_trace << [:reduce, rule, state].freeze
+      trace << [:reduce, rule, state].freeze if trace
       @lexical_context&.parser_reduce(rule, state)
 <% if hooks[:before_reduce] -%>
       __send__(<%= hooks.fetch(:before_reduce).to_sym.inspect %>, length<%= action_argument %>)

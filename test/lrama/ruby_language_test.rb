@@ -1232,7 +1232,7 @@ class ArpakaTest < Test::Unit::TestCase
   end
 
   test "source lexer exposes parse-local lexical context" do
-    lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("f(1)")
+    lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("f(1)", record_history: true)
     assert_equal(:expr_beg, lexer.context.lex_state)
     assert_true(lexer.context.command_start)
     lexer.each.to_a
@@ -1245,37 +1245,37 @@ class ArpakaTest < Test::Unit::TestCase
     assert_equal(1, lexer.context.state_history[1].fetch(:delimiter_depth))
     assert_equal(0, lexer.context.state_history.last.fetch(:delimiter_depth))
 
-    hash_lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("{a: 1}")
+    hash_lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("{a: 1}", record_history: true)
     hash_lexer.each.to_a
     hash_states = hash_lexer.context.state_history
     assert_equal(1, hash_states.find { |entry| entry.fetch(:token) == :tLBRACE }.fetch(:delimiter_depth))
     assert_equal(0, hash_states.find { |entry| entry.fetch(:token) == "}" }.fetch(:delimiter_depth))
 
-    command_lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("f (1)")
+    command_lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("f (1)", record_history: true)
     command_lexer.each.to_a
     command_states = command_lexer.context.state_history
     assert_equal(1, command_states.find { |entry| entry.fetch(:token) == :tLPAREN_ARG }.fetch(:cmdarg_depth))
     assert_equal(0, command_states.find { |entry| entry.fetch(:token) == ")" }.fetch(:cmdarg_depth))
 
-    block_lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("f do; 1; end")
+    block_lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("f do; 1; end", record_history: true)
     block_lexer.each.to_a
     block_states = block_lexer.context.state_history
     assert_equal(1, block_states.find { |entry| entry.fetch(:token) == :keyword_do }.fetch(:block_depth))
     assert_equal(0, block_states.find { |entry| entry.fetch(:token) == :keyword_end }.fetch(:block_depth))
 
-    scope_lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("def f; end")
+    scope_lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("def f; end", record_history: true)
     scope_lexer.each.to_a
     scope_states = scope_lexer.context.state_history
     assert_equal(1, scope_states.find { |entry| entry.fetch(:token) == :keyword_def }.fetch(:scope_depth))
     assert_equal(0, scope_states.find { |entry| entry.fetch(:token) == :keyword_end }.fetch(:scope_depth))
 
-    brace_lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("f { 1 }")
+    brace_lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("f { 1 }", record_history: true)
     brace_lexer.each.to_a
     brace_states = brace_lexer.context.state_history
     assert_equal(1, brace_states.find { |entry| entry.fetch(:token) == "{" }.fetch(:block_depth))
     assert_equal(0, brace_states.find { |entry| entry.fetch(:token) == "}" }.fetch(:block_depth))
 
-    other = GeneratedRubyFrontend.const_get(:Lexer, false).new("value")
+    other = GeneratedRubyFrontend.const_get(:Lexer, false).new("value", record_history: true)
     assert_equal(:expr_beg, other.context.lex_state)
     assert_true(other.context.command_start)
     other.send(:next_token)
@@ -1286,37 +1286,44 @@ class ArpakaTest < Test::Unit::TestCase
   end
 
   test "parser feeds shift and reduce events into source context" do
-    lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("f(1)")
+    lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("f(1)", record_history: true)
     GeneratedRubyFrontend.send(:parse_tokens, lexer.each, lexical_context: lexer.context)
     assert_true(lexer.context.parser_events.any? { |event| event.first == :shift })
     assert_true(lexer.context.parser_events.any? { |event| event.first == :reduce })
     assert_empty(lexer.context.parser_delimiter_stack)
     assert_empty(lexer.context.parser_cmdarg_stack)
     assert_empty(lexer.context.parser_block_stack)
-    block_lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("f do; 1; end")
+    block_lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("f do; 1; end", record_history: true)
     GeneratedRubyFrontend.send(:parse_tokens, block_lexer.each, lexical_context: block_lexer.context)
     assert_empty(block_lexer.context.parser_block_stack)
-    condition_lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("while condition do; body; end")
+    condition_lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("while condition do; body; end", record_history: true)
     GeneratedRubyFrontend.send(:parse_tokens, condition_lexer.each, lexical_context: condition_lexer.context)
     assert_empty(condition_lexer.context.parser_condition_stack)
-    scope_lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("def f; -> { 1 }; end")
+    scope_lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("def f; -> { 1 }; end", record_history: true)
     GeneratedRubyFrontend.send(:parse_tokens, scope_lexer.each, lexical_context: scope_lexer.context)
     assert_empty(scope_lexer.context.parser_scope_stack)
-    pretokenized = GeneratedRubyFrontend.const_get(:Lexer, false).new("f(1)")
+    pretokenized = GeneratedRubyFrontend.const_get(:Lexer, false).new("f(1)", record_history: true)
     tokens = pretokenized.each.to_a
     GeneratedRubyFrontend.send(:parse_tokens, tokens)
     assert_empty(pretokenized.context.parser_events)
   end
 
+  test "parsing records no history unless asked" do
+    lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("def f(a) = g { a }")
+    GeneratedRubyFrontend.send(:parse_tokens, lexer.each, lexical_context: lexer.context)
+    assert_empty(lexer.context.state_history)
+    assert_empty(lexer.context.parser_events)
+  end
+
   test "source lexer enters fname state for definitions and aliases" do
-    lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("def value=; end")
+    lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("def value=; end", record_history: true)
     lexer.each.to_a
     def_name = lexer.context.state_history.find do |entry|
       entry.fetch(:token) == :tFID
     end
     assert_equal(:expr_fname, def_name.fetch(:lex_state))
 
-    lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("alias eql? ==")
+    lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("alias eql? ==", record_history: true)
     lexer.each.to_a
     alias_name = lexer.context.state_history.find do |entry|
       entry.fetch(:token) == :tFID
@@ -1325,7 +1332,7 @@ class ArpakaTest < Test::Unit::TestCase
   end
 
   test "source lexer distinguishes label and labeled states" do
-    lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("f at: 1")
+    lexer = GeneratedRubyFrontend.const_get(:Lexer, false).new("f at: 1", record_history: true)
     lexer.each.to_a
     states = lexer.context.state_history
     assert_equal(:expr_label, states.find { |entry| entry.fetch(:token) == :tLABEL }.fetch(:lex_state))

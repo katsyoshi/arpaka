@@ -51,7 +51,8 @@ def self.parse_tokens(tokens, lexical_context: nil, source_encoding: Encoding::U
   builder = Builder.new(locations: locations)
   builder.instance_variable_set(:@source_encoding, source_encoding)
   parser.instance_variable_set(:@builder, builder)
-  parser.lexical_context = lexical_context
+  parser.record_trace = false
+  parser.lexical_context = lexical_context if lexical_context&.record_history?
   lexical_context.local_scope = builder if lexical_context
   parser.location_tracker = locations
   result = parser.parse(tokens)

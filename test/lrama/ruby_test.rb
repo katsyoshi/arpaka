@@ -73,6 +73,9 @@ class Lrama::RubyTest < Test::Unit::TestCase
     assert_nil(parser.lookahead_token)
     assert_nil(parser.lookahead_value)
     assert_nil(parser.lookahead_state)
+    parser.record_trace = false
+    assert_equal(7, parser.parse([[:NUMBER, 7]]))
+    assert_nil(parser.parse_trace)
   end
 
   test "generated reductions omit per-rule comments" do
