@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- Sped up the lexer of generated frontends. Identifiers, blanks, comments and
+  literal bodies are read in runs, and operators are looked up by their first
+  byte. ASTs, locations and errors are unchanged.
+
 ## [2.1.0]
 
 - Added `parse_with_locations`, which returns the AST with a source range for each

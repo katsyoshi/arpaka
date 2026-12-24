@@ -1785,4 +1785,39 @@ class ArpakaTest < Test::Unit::TestCase
     assert_equal(AST::StringLiteral.new("\#{x}\n"),
       GeneratedRubyFrontend.parse("<<'TEXT'\n\#{x}\nTEXT\n").statements.first)
   end
+
+  test "literal bodies keep the characters around escapes, delimiters and line ends" do
+    {
+      "\"あい\\nう\"" => "あい\nう",
+      "\"a # b \#c\"" => "a # b \#c",
+      "'a\"あ\\'b'" => "a\"あ'b",
+      "\"a\nあ\"" => "a\nあ",
+      "%q(a(あ)b)" => "a(あ)b",
+      "%Q{a{あ}b}" => "a{あ}b",
+      "%q|a(b|" => "a(b",
+      "<<A\nあ\\tb\nc # d\nA\n" => "あ\tb\nc # d\n",
+    }.each do |source, value|
+      string = GeneratedRubyFrontend.parse(source).statements.first.value
+      assert_equal(value, string, source)
+      assert_equal(value.encoding, string.encoding, source)
+    end
+  end
+
+  test "errors after multibyte text and literals keep their line and column" do
+    {
+      "x = \"あb\nc\"; \"d" => /:2:6: unterminated literal/,
+      "# あ\n\tあ = 1; \"d" => /:2:12: unterminated literal/,
+    }.each do |source, message|
+      error = assert_raise(GeneratedRubyFrontend::LexerError) { GeneratedRubyFrontend.parse(source) }
+      assert_match(message, error.message)
+    end
+  end
+
+  # A Ractor may read a constant only when its value is frozen all the way down.
+  test "lexer constants can be read from a Ractor" do
+    lexer = GeneratedRubyFrontend.const_get(:Lexer, false)
+    lexer.constants(false).each do |name|
+      assert_true(Ractor.shareable?(lexer.const_get(name, false)), name.to_s)
+    end
+  end
 end
