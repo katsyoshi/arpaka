@@ -37,8 +37,8 @@ Generated `.rb` files have no gem dependencies and can also be required normally
 without Ruby Box.
 
 Generation always needs Ruby 4.0 or later, but the input can also be the `parse.y`
-of Ruby 3.3 or 3.4, passed with `--parse-y`. Those profiles target one revision
-each: v3.3.10 and the 3.4 revision recorded in `lib/arpaka/ruby/profiles/ruby_3_4.rb`.
+of Ruby 3.3, 3.4 or 4.1, passed with `--parse-y`. Those profiles target one revision
+each: v3.3.10 and the 3.4 and 4.1 revisions recorded in `lib/arpaka/ruby/profiles/`.
 
 ## Installation
 
@@ -320,7 +320,7 @@ RUBY_BOX=1 OUTPUT=/path/to/frontend.rb bundle exec rake ruby:generate
 RUBY_BOX=1 bundle exec rake benchmark:parse
 ```
 
-The first `rake test` downloads the Ruby 3.3 and 3.4 grammars and three small TRICK
+The first `rake test` downloads the Ruby 3.3, 3.4 and 4.1 grammars and three small TRICK
 repositories, pinned to fixed revisions, into `tmp/sources`. Later runs use that copy.
 
 Development commands default to the pinned Ruby source fixture in `vendor/ruby`.
