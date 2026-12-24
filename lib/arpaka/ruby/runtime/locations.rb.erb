@@ -54,13 +54,6 @@ class LocationIndex
     replacement
   end
 
-  # Locates a node made from the name at the start of a call.
-  def copy_name(call, node)
-    start = @ranges[call]&.first
-    @ranges[node] = [start, start + call.name.to_s.bytesize] if start
-    node
-  end
-
   def token_location
     offsets = @lexer.token_offsets
     location(*offsets.take(2)) if offsets
@@ -125,6 +118,10 @@ class LocationIndex
     when AST::BlockPass, AST::Splat
       # An anonymous argument is one token, which also stands for its value.
       record(node.value, offsets.last(1))
+    when AST::Control
+      # The block of `return foo a do ... end` starts at `foo`.
+      call = node.value.call if node.value.is_a?(AST::BlockCall)
+      record(node.value, [@ranges[call], offsets.last]) if @ranges[call]
     when AST::BlockParameters
       locals = node.value.last if node.value.is_a?(Array)
       record(locals, offsets.last(2).first(1)) if locals.is_a?(AST::BlockParameters) && locals.kind == :locals

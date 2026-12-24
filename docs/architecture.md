@@ -44,7 +44,9 @@ runtime.
 The Lexer is a separate component because Lrama generates parsers, not Ruby
 lexers. It handles Ruby's lexical rules, including strings, interpolation,
 regular expressions, percent literals, heredocs, escapes, and context-sensitive
-token boundaries.
+token boundaries. Ruby decides some tokens by what the parser has seen: `foo -1`
+subtracts only when `foo` is a local variable. The Lexer therefore runs in step
+with the parser and asks the AST builder for the local variables in scope.
 
 ## Responsibilities
 

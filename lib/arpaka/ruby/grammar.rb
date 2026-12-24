@@ -120,15 +120,7 @@ module Arpaka::Ruby::Grammar
         [name.call(rule.lhs), rule.rhs.map(&name), rule.precedence_sym && name.call(rule.precedence_sym)]
       end.sort_by(&:inspect)
     end
-    expected_rules = signature.call(original, names).map do |rule|
-      if names.key?("value_expr_command") && rule[0] == names.fetch("value_expr_command") && rule[1] == [names.fetch("command")]
-        rule[0, 2] + ["tLBRACE_ARG"]
-      else
-        rule
-      end
-    end
-    expected_rules << ["call_args", ["block_call"], nil]
-    expected_rules << ["call_args", ["args", "','", "block_call"], "tLOWEST"]
+    expected_rules = signature.call(original, names)
     actual_rules = signature.call(port, {})
     unless expected_rules.sort_by(&:inspect) == actual_rules.sort_by(&:inspect)
       raise ::Arpaka::Error, "Production structure changed"
@@ -137,13 +129,7 @@ module Arpaka::Ruby::Grammar
       # Lrama numbers its internal YYUNDEF after the largest declared token.
       grammar.terms.reject(&:undef_symbol?).map { |symbol| [symbol.id.name, symbol.token_id, symbol.precedence&.type, symbol.precedence&.precedence] }.sort_by(&:inspect)
     end
-    expected_terms = terms.call(original).map do |term|
-      if term[0] == "keyword_do_block"
-        [term[0], term[1], :left, original.precedences.map(&:precedence).max + 1]
-      else
-        term
-      end
-    end
+    expected_terms = terms.call(original)
     actual_terms = terms.call(port)
     unless expected_terms.sort_by(&:inspect) == actual_terms
       raise ::Arpaka::Error, "Tokens or precedence changed: expected=#{expected_terms.sort_by(&:inspect).inspect} actual=#{actual_terms.inspect}"

@@ -252,8 +252,9 @@ language equivalence.
 
 Important limitations include:
 
-- Some constructs parse while losing semantic details, including known losses
-  around block parameters and qualified constant paths.
+- The frontend accepts some source that Ruby rejects, such as `yield` outside a
+  method or `return key: value`. It does not check a program for errors.
+- A syntax error stops the parser. There is no error recovery.
 - Unsupported upstream grammar rules raise `UnsupportedSyntax`.
 - Ruby grammar revisions other than the pinned source profile are not
   automatically supported.

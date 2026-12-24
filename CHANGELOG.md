@@ -32,6 +32,24 @@
 - `value in pattern` now has explicit `true` and `false` branches, which
   distinguishes it from `value => pattern`.
 - Variables captured by a pattern are now local reads in its guard.
+- Generated frontends now use the grammar of `parse.y` without extra rules or
+  precedence, which bound some `do` blocks to the wrong call.
+- Rewrote heredoc reading. Several heredocs on a line, heredocs in
+  interpolations, any quoted delimiter and code after the delimiter now work.
+- Local variables now follow Ruby's scopes and source order. A name read before
+  its assignment is a `BareCall`, and `foo -1`, `foo [1]`, `foo /1/` and similar
+  code depends on whether `foo` is a local variable.
+- Interpolations end at their closing brace even when they contain a brace or a
+  quote in a regexp, character, comment or nested literal.
+- Fixed `in key:` and `def name key:` reading the next line as the value.
+- Added the leading `&&`, `||`, `and` and `or` of Ruby 4.0, and leading `&.`.
+- Fixed operators and keywords as method names, `$;`, `$,` and other special
+  globals, `=begin` comments, `retry if`, `a = *b, c`, `{Constant:}`,
+  `def name(a) -a end`, compound escapes such as `"\M-\C-a"`, line
+  continuations in regexps and the encoding of literals in US-ASCII sources.
+- Values after a splat are now separate arguments and elements: `f(*a, 1)` has
+  the arguments `Splat(a)` and `1` instead of a second `Splat` of an array.
+- A method body of only `nil` now keeps its `Literal(nil)`.
 
 ## [2.0.0]
 
