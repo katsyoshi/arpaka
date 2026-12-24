@@ -41,6 +41,13 @@ class SourceLocationsTest < Test::Unit::TestCase
         error.location.start_line, error.location.start_column])
   end
 
+  test "reports an unexpected heredoc at its header" do
+    error = assert_raise(GeneratedRubyFrontend::ParseError) do
+      GeneratedRubyFrontend.parse_with_locations("def f(<<~E)\nx\nE\nend")
+    end
+    assert_equal([6, 10], [error.location.start_offset, error.location.end_offset])
+  end
+
   test "source ranges agree with RubyVM" do
     LocationCompatibility::SOURCES.each do |source|
       assert_equal([], LocationCompatibility.mismatches(GeneratedRubyFrontend, source), source)

@@ -51,9 +51,16 @@ class LocationIndex
     replacement
   end
 
+  # Locates a node made from the name at the start of a call.
+  def copy_name(call, node)
+    start = @ranges[call]&.first
+    @ranges[node] = [start, start + call.name.to_s.bytesize] if start
+    node
+  end
+
   def token_location
     offsets = @lexer.token_offsets
-    location(*offsets) if offsets
+    location(*offsets.take(2)) if offsets
   end
 
   def finish(ast)

@@ -16,6 +16,7 @@ module LocationCompatibility
     "foo(<<-X) if a > 1\n    t \#{u.v}\n    X\n",
     "a = <<~E.strip + \"z\#{w}\"\nE\nb\n",
     "\"é\#{\"in\#{ner}\"}\" + `ls \#{d}` + /r\#{e}/.x\n",
+    "値 = []\n値 [0]\n",
     "a while b\na rescue b\nbegin; a; end while b\ndef q; return a, b; end\nx&.y\n",
     "class A < B; def x; end; end\nmodule C::D; end\nclass << self; a; end\n"
   ].freeze
