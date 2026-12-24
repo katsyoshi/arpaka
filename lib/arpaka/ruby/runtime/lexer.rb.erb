@@ -12,7 +12,9 @@ class LexicalContext
     :parser_delimiter_stack, :parser_cmdarg_stack, :parser_block_stack,
     :parser_condition_stack, :parser_scope_stack
 
-  def initialize
+  # The history serves tests and debugging. Parsing does not read it.
+  def initialize(record_history: false)
+    @record_history = record_history
     @begin_expression = true
     @condition_do = false
     @condition_line = false
@@ -43,6 +45,10 @@ class LexicalContext
     @parser_block_stack = []
     @parser_condition_stack = []
     @parser_scope_stack = []
+  end
+
+  def record_history?
+    @record_history
   end
 
   def delimiter_depth
@@ -125,6 +131,8 @@ class LexicalContext
   end
 
   def remember_state(token)
+    return unless @record_history
+
     @state_history << {
       token: token,
       lex_state: @lex_state,
@@ -230,7 +238,7 @@ class Lexer
 
   attr_writer :nested
 
-  def initialize(source, filename: "(ruby)", initial_line: 1, track_offsets: false)
+  def initialize(source, filename: "(ruby)", initial_line: 1, track_offsets: false, record_history: false)
     @track_offsets = track_offsets
     unless source.is_a?(String)
       raise ArgumentError, "source must be a String"
@@ -247,7 +255,7 @@ class Lexer
     @previous_previous = nil
     @previous = nil
     @previous_value = nil
-    @context = LexicalContext.new
+    @context = LexicalContext.new(record_history: record_history)
     @pending = []
     @heredoc_resume = nil
     @class_superclass = false
