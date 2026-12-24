@@ -6,10 +6,6 @@ require_relative "profile"
 
 module Arpaka::Ruby
   class GrammarEmitter
-    EXTENDED_RULES = {
-      ["value_expr_command", ["command"]] => "tLBRACE_ARG"
-    }.freeze
-
     def initialize(grammar:, inventory:, names:)
       @grammar = grammar
       @inventory = inventory
@@ -32,30 +28,19 @@ module Arpaka::Ruby
       @grammar.precedences.group_by(&:precedence).sort.each do |_level, group|
         lines << "%#{group.first.type} #{group.map { |precedence| precedence.symbol.name }.join(' ')}"
       end
-      lines << "%left keyword_do_block"
       lines << "%start #{name.call(@grammar.rules.first.rhs.first)}"
       lines << "%%"
       metadata = @inventory.to_h { |rule| [rule.fetch("id"), rule] }
       rules = @grammar.rules.reject(&:initial_rule?)
       rules.each do |rule|
         rhs = rule.rhs.empty? ? "%empty" : rule.rhs.map(&name).join(" ")
-        extended_precedence = EXTENDED_RULES[[rule.lhs.id.name, rule.rhs.map { |symbol| symbol.id.name }]]
-        precedence = if rule.precedence_sym
-          " %prec #{name.call(rule.precedence_sym)}"
-        elsif extended_precedence
-          " %prec #{extended_precedence}"
-        else
-          ""
-        end
+        precedence = rule.precedence_sym ? " %prec #{name.call(rule.precedence_sym)}" : ""
         key = [rule.lhs.id.name, rule.rhs.map { |symbol| symbol.id.name }]
         action = profile.fetch("compatibility_actions", {})[key] || profile.fetch("actions")[rule.id]
         expression = action&.last || "@builder.unsupported(#{rule.id})"
         lines << "/* upstream parse.y:#{metadata.fetch(rule.id).fetch('line')}: #{rule.as_comment} */"
         lines << "#{name.call(rule.lhs)}: #{rhs}#{precedence} { $$ = #{expression} };"
       end
-      lines << "/* arpaka extension: block call as a parenthesized argument */"
-      lines << "call_args: block_call { $$ = [$1].freeze };"
-      lines << "call_args: args ',' block_call %prec tLOWEST { $$ = ($1 + [$3]).freeze };"
       source = lines.join("\n") + "\n"
       compact = rules.map do |rule|
         { id: rule.id, rule: rule.as_comment,

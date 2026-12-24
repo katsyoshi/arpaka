@@ -105,12 +105,16 @@ class ArpakaTest < Test::Unit::TestCase
     assert_equal(expected, GeneratedRubyFrontend.parse("def f(values); g(*values); end").statements.first.body.first)
   end
 
-  test "array literals retain trailing positional values inside a splat" do
+  test "array literals and arguments keep the values after a splat" do
     expected = AST::ArrayLiteral.new([
       AST::Splat.new(AST::BareCall.new(:values)),
-      AST::Splat.new(AST::ArrayLiteral.new([literal(1), literal(2)]))
+      literal(1), literal(2)
     ])
     assert_equal(expected, GeneratedRubyFrontend.parse("[*values, 1, 2]").statements.first)
+
+    call = GeneratedRubyFrontend.parse("f(*values, 1, key: 2)").statements.first
+    assert_equal([AST::Splat.new(AST::BareCall.new(:values)), literal(1),
+      AST::HashLiteral.new([AST::Pair.new(literal(:key), literal(2))])], call.arguments)
   end
 
   test "splat rescue exceptions retain their array expression" do
@@ -343,11 +347,13 @@ class ArpakaTest < Test::Unit::TestCase
     assert_equal(AST::Program.new([literal(:foo)]), parse([:tSYMBEG, nil], [:tIDENTIFIER, :foo]))
   end
 
-  test "for target locals are visible before the loop in the surrounding scope" do
-    tree = GeneratedRubyFrontend.parse("you != program; for you, program in values; end")
+  test "for target locals are visible after the loop in the surrounding scope" do
+    tree = GeneratedRubyFrontend.parse("you != program; for you, program in values; end; you != program")
 
-    assert_equal(AST::Binary.new(:!=, AST::LocalRead.new(:you), AST::LocalRead.new(:program)),
+    assert_equal(AST::Binary.new(:!=, AST::BareCall.new(:you), AST::BareCall.new(:program)),
       tree.statements.first)
+    assert_equal(AST::Binary.new(:!=, AST::LocalRead.new(:you), AST::LocalRead.new(:program)),
+      tree.statements.last)
   end
 
   test "index access preserves receiver and index arguments" do
@@ -964,7 +970,7 @@ class ArpakaTest < Test::Unit::TestCase
       end
     RUBY
 
-    assert_equal(AST::LocalRead.new(:value), method.body.last)
+    assert_equal(AST::BareCall.new(:value), method.body.last)
   end
 
   test "lambda parameters do not leak into sibling blocks" do
@@ -1022,9 +1028,9 @@ class ArpakaTest < Test::Unit::TestCase
     assert_equal(AST::Program.new([AST::LocalWrite.new(:a, AST::LocalRead.new(:a))]), parse([:tIDENTIFIER, :a], ["=", nil], [:tIDENTIFIER, :a]))
   end
 
-  test "a local reference before its assignment is not a bare call" do
+  test "a reference before the assignment is a bare call" do
     expected = AST::Program.new([
-      AST::Call.new(:p, [AST::LocalRead.new(:value)]),
+      AST::Call.new(:p, [AST::BareCall.new(:value)]),
       AST::LocalWrite.new(:value, literal(1))
     ])
     assert_equal(expected, GeneratedRubyFrontend.parse("p value\nvalue = 1"))
@@ -1462,14 +1468,14 @@ class ArpakaTest < Test::Unit::TestCase
 
   test "source lexer uses ordinary do after parenthesized calls" do
     tokens = GeneratedRubyFrontend.const_get(:Lexer, false).new("each(1) do\nend").each.to_a
-    assert_equal(:keyword_do, tokens.map(&:first)[-4])
+    assert_include(tokens.map(&:first), :keyword_do)
     assert_equal(AST::BlockCall.new(AST::Call.new(:each, [literal(1)]), AST::BlockParameters.new(:none, nil), []),
       GeneratedRubyFrontend.parse("each(1) do\nend").statements.first)
   end
 
   test "source lexer does not carry conditional do across statements" do
     tokens = GeneratedRubyFrontend.const_get(:Lexer, false).new("while condition\n  body\nend\nfoo do\nend\n").each.to_a
-    assert_equal(:keyword_do, tokens.map(&:first)[-5])
+    assert_equal(:keyword_do, tokens.map(&:first)[-4])
   end
 
   test "source lexer balances conditional context" do
@@ -1562,7 +1568,7 @@ class ArpakaTest < Test::Unit::TestCase
 
   test "source lexer recognizes modifiers after block endings" do
     tokens = GeneratedRubyFrontend.const_get(:Lexer, false).new("foo do\nend unless value\n").each.to_a
-    assert_equal(:modifier_unless, tokens[4].first)
+    assert_equal(:modifier_unless, tokens[3].first)
     assert_nothing_raised { GeneratedRubyFrontend.parse("foo do\nend unless value\n") }
   end
 

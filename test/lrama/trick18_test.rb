@@ -62,8 +62,8 @@ class Trick18Test < Test::Unit::TestCase
   end
 
   test "uses indexing brackets for calls nested in arrays" do
-    assert_nothing_raised { GeneratedRubyFrontend.parse("values = [first, second [item]]\n") }
-    assert_nothing_raised { GeneratedRubyFrontend.parse("values = [first * index [0]]\n") }
+    assert_nothing_raised { GeneratedRubyFrontend.parse("second = values\nvalues = [first, second [item]]\n") }
+    assert_nothing_raised { GeneratedRubyFrontend.parse("index = values\nvalues = [first * index [0]]\n") }
   end
 
   test "uses regular parentheses for receiver method definitions" do

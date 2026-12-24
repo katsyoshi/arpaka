@@ -78,7 +78,7 @@ module Arpaka
             ["f_rest_arg", "','", "f_arg", "opt_args_tail_block_args_tail_none"]] =>
             ["ported", "@builder.parameter_list(@builder.append_block_rest([], $1, $3), $4)"],
           ["block_param", ["f_arg", "excessed_comma"]] =>
-            ["ported", "@builder.parameter_list($1)"],
+            ["ported", "@builder.excessed_comma($1)"],
           ["block_param", ["f_arg", "opt_args_tail_block_args_tail_none"]] =>
             ["ported", "@builder.parameter_list($1, $2)"],
           ["block_param", ["tail-only-args_block_args_tail"]] =>
@@ -88,7 +88,10 @@ module Arpaka
         "runtime" => {
           "ast_nodes" => %w[self assignment singleton_method singleton_class pattern keyword_arguments].freeze,
           "builder_methods" => %w[self assignment singleton_method singleton_class pattern keyword_arguments rescue].freeze,
-          "lexer" => { "source_text_tokens" => %w[tOP_ASGN tUMINUS tUPLUS].freeze }.freeze
+          "lexer" => {
+            "source_text_tokens" => %w[tOP_ASGN tUMINUS tUPLUS].freeze,
+            "leading_logical_operators" => true
+          }.freeze
         }.freeze
       }.freeze
 
