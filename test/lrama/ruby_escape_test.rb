@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "../rubyvm_reference_helper"
 require_relative "../generated_frontend_helper"
 
 class ArpakaRubyEscapeTest < Test::Unit::TestCase
@@ -137,7 +138,7 @@ class ArpakaRubyEscapeTest < Test::Unit::TestCase
 
   test "heredocs decode double-quoted escapes" do
     source = "<<~TEXT\n  Content-Type: text/plain;\\r\nTEXT\n"
-    expected = RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2).children.fetch(0)
+    expected = RubyVMReference.parse(source).children.fetch(2).children.fetch(0)
     actual = parse(source).statements.fetch(0).value
 
     assert_equal(expected.b, actual.b)
@@ -151,13 +152,13 @@ class ArpakaRubyEscapeTest < Test::Unit::TestCase
   end
 
   def rubyvm_string(source)
-    node = RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2)
+    node = RubyVMReference.parse(source).children.fetch(2)
     assert_equal(:STR, node.type, source)
     node.children.fetch(0)
   end
 
   def rubyvm_words(source)
-    node = RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2)
+    node = RubyVMReference.parse(source).children.fetch(2)
     assert_equal(:LIST, node.type, source)
     node.children.compact.map do |word|
       if word.type == :STR

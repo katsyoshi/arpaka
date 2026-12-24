@@ -52,6 +52,7 @@
 - Values after a splat are now separate arguments and elements: `f(*a, 1)` has
   the arguments `Splat(a)` and `1` instead of a second `Splat` of an array.
 - A method body of only `nil` now keeps its `Literal(nil)`.
+- Generated frontends no longer print method redefinition warnings with `ruby -w`.
 
 ## [2.0.0]
 

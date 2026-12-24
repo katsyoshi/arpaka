@@ -1,13 +1,14 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "../../tool/external_sources"
 require_relative "../generated_frontend_helper"
 
 class Trick22Test < Test::Unit::TestCase
-  TRICK_ROOT = ENV["TRICK22_ROOT"]
+  TRICK_ROOT = ExternalSources.path("trick22")
 
   test "parses every trick22 Ruby file" do
-    omit("set TRICK22_ROOT to run the external Trick 2022 corpus") unless TRICK_ROOT && Dir.exist?(TRICK_ROOT)
+    omit("Run rake test:sources") unless TRICK_ROOT
 
     files = Dir[File.join(TRICK_ROOT, "**", "*.rb")].sort
 
@@ -20,7 +21,7 @@ class Trick22Test < Test::Unit::TestCase
   end
 
   test "parses the tompng entry with command regexp arguments" do
-    omit("set TRICK22_ROOT to run the external Trick 2022 corpus") unless TRICK_ROOT && Dir.exist?(TRICK_ROOT)
+    omit("Run rake test:sources") unless TRICK_ROOT
 
     source = File.read(File.join(TRICK_ROOT, "04-tompng", "entry.rb"))
     assert_nothing_raised { GeneratedRubyFrontend.parse(source, filename: "04-tompng/entry.rb") }

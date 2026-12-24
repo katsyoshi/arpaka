@@ -320,6 +320,9 @@ RUBY_BOX=1 OUTPUT=/path/to/frontend.rb bundle exec rake ruby:generate
 RUBY_BOX=1 bundle exec rake benchmark:parse
 ```
 
+The first `rake test` downloads the Ruby 3.3 and 3.4 grammars and three small TRICK
+repositories, pinned to fixed revisions, into `tmp/sources`. Later runs use that copy.
+
 Development commands default to the pinned Ruby source fixture in `vendor/ruby`.
 In an uninstalled checkout, invoke the CLI with
 `RUBY_BOX=1 bundle exec ruby -Ilib exe/arpaka generate ...`.

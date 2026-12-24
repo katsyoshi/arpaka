@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "rubyvm_reference_helper"
 # Compares the source ranges of a generated frontend with RubyVM.
 module LocationCompatibility
   SOURCES = [
@@ -44,7 +45,7 @@ module LocationCompatibility
 
   # Ranges of nodes that are missing or that no RubyVM node has.
   def mismatches(frontend, source)
-    ranges = rubyvm_ranges(RubyVM::AbstractSyntaxTree.parse(source))
+    ranges = rubyvm_ranges(RubyVMReference.parse(source))
     result = frontend.parse_with_locations(source)
     nodes(result.ast).filter_map do |node|
       name = node.class.name.split("::").last

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "../rubyvm_reference_helper"
 require_relative "../generated_frontend_helper"
 
 class RubyReceiverCallTest < Test::Unit::TestCase
@@ -45,7 +46,7 @@ class RubyReceiverCallTest < Test::Unit::TestCase
       "object.fetch(1).to_s", "object&.fetch(1)&.to_s", "object.ready?"
     ]
     sources.each do |source|
-      expected = normalize_rubyvm(RubyVM::AbstractSyntaxTree.parse(source).children.fetch(2))
+      expected = normalize_rubyvm(RubyVMReference.parse(source).children.fetch(2))
       actual = normalize_arpaka(GeneratedRubyFrontend.parse(source).statements.fetch(0))
       assert_equal(expected, actual, source)
     end

@@ -1,13 +1,14 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "../../tool/external_sources"
 require_relative "../generated_frontend_helper"
 
 class Trick13Test < Test::Unit::TestCase
-  TRICK_ROOT = ENV["TRICK13_ROOT"]
+  TRICK_ROOT = ExternalSources.path("trick13")
 
   test "parses every trick13 Ruby file" do
-    omit("set TRICK13_ROOT to run the external Trick 2013 corpus") unless TRICK_ROOT && Dir.exist?(TRICK_ROOT)
+    omit("Run rake test:sources") unless TRICK_ROOT
 
     files = Dir[File.join(TRICK_ROOT, "**", "*.rb")].sort
 
