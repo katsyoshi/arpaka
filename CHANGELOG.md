@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- Added `parse_with_locations`, which returns the AST with a source range for each
+  node, and the location of syntax errors.
 - Required Lrama 0.8.1, and limited it to that release because Arpaka uses its
   internal APIs. Generated Ruby frontends keep the same parser states.
 - Actions of `%inline` rules must now assign their result to `$$`, as Lrama 0.8.1

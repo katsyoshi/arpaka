@@ -190,7 +190,7 @@ end
 class Lexer
   Error = LexerError
 
-  attr_reader :context, :source_encoding
+  attr_reader :context, :filename, :source_encoding, :token_offsets
 
   KEYWORDS = {
     "class" => :keyword_class, "module" => :keyword_module,
@@ -225,7 +225,8 @@ class Lexer
     "=>" => :tASSOC, "->" => :tLAMBDA, "[]" => :tAREF, "[]=" => :tASET
   }.freeze
 
-  def initialize(source, filename: "(ruby)", initial_line: 1)
+  def initialize(source, filename: "(ruby)", initial_line: 1, track_offsets: false)
+    @track_offsets = track_offsets
     unless source.is_a?(String)
       raise ArgumentError, "source must be a String"
     end
@@ -246,6 +247,7 @@ class Lexer
     @heredoc_queue = []
     @deferred_suffix = nil
     @deferred_suffix_line = nil
+    @deferred_suffix_segments = nil
     @heredoc_newline_pending = false
     @class_superclass = false
     @local_variables = {}
@@ -277,6 +279,7 @@ class Lexer
       token = next_token
       yield token if token
     end
+    @token_offsets = [@index, @index] if @track_offsets
     yield [0, nil]
   end
 
@@ -308,13 +311,14 @@ class Lexer
   end
 
   def next_token
+    @token_offsets = @heredoc_header_offsets = nil
     if @pending.empty? && @heredoc_queue.any?
       load_queued_heredoc
     elsif @pending.empty? && @deferred_suffix
       suffix = @deferred_suffix
       @deferred_suffix = nil
-      @pending.concat(heredoc_suffix_tokens(suffix, @deferred_suffix_line))
-      @deferred_suffix_line = nil
+      @pending.concat(heredoc_suffix_tokens(suffix, @deferred_suffix_line, @deferred_suffix_segments))
+      @deferred_suffix_line = @deferred_suffix_segments = nil
       @pending.pop if @pending.last == [0, nil]
       @pending << ["\n", nil]
       @heredoc_newline_pending = false
@@ -325,6 +329,7 @@ class Lexer
     unless @pending.empty?
       value = @pending.shift
       return next_token if value[0] == "\n" && newline_ignored?
+      @token_offsets = value[2] if @track_offsets
       @previous_previous = @previous
       @previous = value[0]
       @previous_value = value[1]
@@ -337,7 +342,7 @@ class Lexer
       @context.command_start = command_start_after(value[0])
       update_block_context(value[0])
       @context.remember_state(value[0])
-      return value
+      return value.length == 2 ? value : value.take(2)
     end
     skip_space_and_comments
     return nil if eof?
@@ -353,6 +358,7 @@ class Lexer
         ["\n", nil]
       elsif @class_superclass && next_word_is_terminator?
         @class_superclass = false
+        @token_offsets = [start, @index] if @track_offsets
         return [";", nil]
       else
         @class_superclass = false
@@ -386,6 +392,7 @@ class Lexer
     else
       operator_or_punctuation(start)
     end
+    @token_offsets = @heredoc_header_offsets || [start, @index] if @track_offsets && value
     @previous_previous = @previous
     @previous = value && value[0]
     @previous_value = value && value[1]
@@ -984,15 +991,7 @@ class Lexer
       elsif value == 35 && byte(1) == 123
         tokens << [:tSTRING_CONTENT, content] unless content.empty?
         content = source_string
-        advance(2)
-        expression_line = @line
-        expression = read_interpolation_source(start)
-        inner = self.class.new(expression, filename: @filename, initial_line: expression_line).each.to_a
-        inner.pop if inner.last == [0, nil]
-        inner.map! { |token| token.first == "\n" ? [";", nil] : token }
-        tokens << [:tSTRING_DBEG, nil]
-        tokens.concat(inner)
-        tokens << [:tSTRING_DEND, nil]
+        tokens.concat(braced_interpolation_tokens(start))
       elsif value == 35 && (length = shorthand_interpolation_length)
         tokens << [:tSTRING_CONTENT, content] unless content.empty?
         content = source_string
@@ -1241,15 +1240,7 @@ class Lexer
         tokens << [:tSTRING_CONTENT, result.dup.force_encoding(@source_encoding)] unless result.empty?
         result = +""
         interpolated = true
-        advance(2)
-        expression_line = @line
-        expression = read_interpolation_source(start)
-        inner = self.class.new(expression, filename: @filename, initial_line: expression_line).each.to_a
-        inner.pop if inner.last == [0, nil]
-        inner.map! { |token| token.first == "\n" ? [";", nil] : token }
-        tokens << [:tSTRING_DBEG, nil]
-        tokens.concat(inner)
-        tokens << [:tSTRING_DEND, nil]
+        tokens.concat(braced_interpolation_tokens(start))
       elsif value == 35 && (length = shorthand_interpolation_length)
         tokens << [:tSTRING_CONTENT, result.dup.force_encoding(@source_encoding)] unless result.empty?
         result = +""
@@ -1347,13 +1338,14 @@ class Lexer
   def read_word_delimited(closing, opening, start, interpolate:)
     tokens = [[" ", nil]]
     content = source_string
+    content_start = @index
     word_started = false
     depth = 0
     paired_opening = opening unless opening == closing
     mode = interpolate ? :word_double : :word
     flush_content = lambda do
       unless content.empty?
-        tokens << [:tSTRING_CONTENT, content]
+        tokens << [:tSTRING_CONTENT, content, [content_start, @index]]
         content = source_string
       end
     end
@@ -1367,21 +1359,14 @@ class Lexer
 
     until eof?
       value = byte
+      content_start = @index if content.empty?
       if value == 92
         content << escape_sequence(start, mode: mode, delimiters: [closing, opening])
         word_started = true
       elsif value == 35 && interpolate && byte(1) == 123
         flush_content.call
         word_started = true
-        advance(2)
-        expression_line = @line
-        expression = read_interpolation_source(start)
-        inner = self.class.new(expression, filename: @filename, initial_line: expression_line).each.to_a
-        inner.pop if inner.last == [0, nil]
-        inner.map! { |token| token.first == "\n" ? [";", nil] : token }
-        tokens << [:tSTRING_DBEG, nil]
-        tokens.concat(inner)
-        tokens << [:tSTRING_DEND, nil]
+        tokens.concat(braced_interpolation_tokens(start))
       elsif interpolate && (length = shorthand_interpolation_length)
         flush_content.call
         word_started = true
@@ -1435,15 +1420,7 @@ class Lexer
       elsif value == 35 && byte(1) == 123
         tokens << [:tSTRING_CONTENT, result] unless result.empty?
         result = source_string
-        advance(2)
-        expression_line = @line
-        expression = read_interpolation_source(start)
-        inner = self.class.new(expression, filename: @filename, initial_line: expression_line).each.to_a
-        inner.pop if inner.last == [0, nil]
-        inner.map! { |token| token.first == "\n" ? [";", nil] : token }
-        tokens << [:tSTRING_DBEG, nil]
-        tokens.concat(inner)
-        tokens << [:tSTRING_DEND, nil]
+        tokens.concat(braced_interpolation_tokens(start))
       elsif (length = shorthand_interpolation_length)
         tokens << [:tSTRING_CONTENT, result] unless result.empty?
         result = source_string
@@ -1461,10 +1438,13 @@ class Lexer
     fail!("unterminated percent literal", start)
   end
 
-  def interpolated_content_tokens(source, start)
-    lexer = self.class.new(source, filename: @filename)
+  def interpolated_content_tokens(source, start, segments)
+    lexer = self.class.new(source, filename: @filename, track_offsets: @track_offsets)
     lexer.instance_variable_set(:@source_encoding, @source_encoding)
-    lexer.send(:read_interpolated_body, start)
+    tokens = lexer.send(:read_interpolated_body, start)
+    return tokens unless @track_offsets
+
+    tokens.map { |name, value, offsets| offsets ? [name, value, source_offsets(offsets, segments)] : [name, value] }
   end
 
   def read_interpolated_body(start)
@@ -1476,14 +1456,7 @@ class Lexer
         literal << escape_sequence(start, mode: :double)
       elsif value == 35 && byte(1) == 123
         tokens << [:tSTRING_CONTENT, literal] unless literal.empty?
-        advance(2)
-        expression = read_interpolation_source(start)
-        inner = self.class.new(expression, filename: @filename).each.to_a
-        inner.pop if inner.last == [0, nil]
-        inner.map! { |token| token.first == "\n" ? [";", nil] : token }
-        tokens << [:tSTRING_DBEG, nil]
-        tokens.concat(inner)
-        tokens << [:tSTRING_DEND, nil]
+        tokens.concat(braced_interpolation_tokens(start))
         literal = source_string
       elsif value == 35 && (length = shorthand_interpolation_length)
         tokens << [:tSTRING_CONTENT, literal] unless literal.empty?
@@ -1497,13 +1470,50 @@ class Lexer
     tokens
   end
 
+  def braced_interpolation_tokens(start)
+    opening = [@index, @index + 2]
+    advance(2)
+    offset = @index
+    line = @line
+    expression = read_interpolation_source(start)
+    tokens = interpolated_expression_tokens(expression, offset, line)
+    tokens.each { |token| token[0] = ";" if token[0] == "\n" }
+    [[:tSTRING_DBEG, nil, opening], *tokens, [:tSTRING_DEND, nil, [@index - 1, @index]]]
+  end
+
   def shorthand_interpolation_tokens(start, length)
-    expression_line = @line
-    expression = @source.byteslice(@index + 1, length).force_encoding(Encoding::UTF_8)
+    offset = @index + 1
+    line = @line
+    expression = @source.byteslice(offset, length).force_encoding(Encoding::UTF_8)
     advance(length + 1)
-    inner = self.class.new(expression, filename: @filename, initial_line: expression_line).each.to_a
-    inner.pop if inner.last == [0, nil]
-    [[:tSTRING_DBEG, nil], *inner, [:tSTRING_DEND, nil]]
+    tokens = interpolated_expression_tokens(expression, offset, line)
+    [[:tSTRING_DBEG, nil], *tokens, [:tSTRING_DEND, nil]]
+  end
+
+  def interpolated_expression_tokens(expression, offset, line)
+    lexer = self.class.new(expression, filename: @filename, initial_line: line, track_offsets: @track_offsets)
+    tokens = []
+    lexer.each do |token|
+      next if token[0] == 0
+
+      if @track_offsets && lexer.token_offsets
+        token = [*token, source_offsets(lexer.token_offsets, [[0, offset]])]
+      end
+      tokens << token
+    end
+    tokens
+  end
+
+  # Segments are [offset in derived text, offset in this source] pairs. Heredoc
+  # bodies and header lines are lexed from text that omits parts of the source.
+  def source_offsets(offsets, segments)
+    first, last, *marker = offsets
+    translate = lambda do |position|
+      following = segments.bsearch_index { |start, _| start > position } || segments.length
+      derived, original = segments.fetch([following - 1, 0].max)
+      original + position - derived
+    end
+    [translate.call(first), last > first ? translate.call(last - 1) + 1 : translate.call(last), *marker]
   end
 
   def shorthand_interpolation_length
@@ -1597,21 +1607,24 @@ class Lexer
     fail!("invalid heredoc identifier", start) if delimiter.empty?
     suffix_start = @index
     advance while byte && byte != 10
+    # RubyVM locates a heredoc at its header, not at its body.
+    @heredoc_header_offsets = [start, suffix_start, :heredoc] if @track_offsets
     suffix = @source.byteslice(suffix_start, @index - suffix_start).force_encoding(Encoding::UTF_8)
     advance if byte == 10
     interpolate = quote != 39
     body = read_heredoc_body(delimiter, indent, squiggly, start)
-    content_tokens = interpolate ? interpolated_content_tokens(body, start) : [[:tSTRING_CONTENT, body]]
+    content_tokens = interpolate ? interpolated_content_tokens(body, start, @heredoc_body_segments) : [[:tSTRING_CONTENT, body]]
     @pending = content_tokens + [[:tSTRING_END, nil]]
-    prefix, headers, suffix = extract_heredoc_headers(suffix)
+    prefix, headers, suffix, suffix_segments = extract_heredoc_headers(suffix, suffix_start)
     unless prefix.empty?
-      prefix_tokens = heredoc_suffix_tokens(prefix, suffix_line)
+      prefix_tokens = heredoc_suffix_tokens(prefix, suffix_line, [[0, suffix_start]])
       @pending.concat(prefix_tokens)
     end
     @heredoc_queue.concat(headers)
     unless suffix.empty?
       @deferred_suffix = suffix
       @deferred_suffix_line = suffix_line
+      @deferred_suffix_segments = suffix_segments
     end
     @heredoc_newline_pending = true
     [quote == 96 ? :tXSTRING_BEG : :tSTRING_BEG, nil]
@@ -1619,6 +1632,7 @@ class Lexer
 
   def read_heredoc_body(delimiter, indent, squiggly, start)
     body = +""
+    line_starts = []
     loop do
       line_start = @index
       advance while !eof? && byte != 10
@@ -1629,40 +1643,66 @@ class Lexer
         advance if byte == 10
         break
       end
+      line_starts << line_start
       body << line << "\n"
       advance if byte == 10
       fail!("unterminated heredoc", start) if eof?
     end
     body = body.force_encoding(@source_encoding)
-    squiggly ? dedent_heredoc(body) : body
+    result = squiggly ? dedent_heredoc(body) : body
+    @heredoc_body_segments = heredoc_body_segments(body, result, line_starts) if @track_offsets
+    result
   end
 
-  def extract_heredoc_headers(suffix)
+  def heredoc_body_segments(body, result, line_starts)
+    offset = 0
+    body.lines.zip(result.lines, line_starts).map do |original, line, line_start|
+      segment = [offset, line_start + original.bytesize - line.bytesize]
+      offset += line.bytesize
+      segment
+    end
+  end
+
+  def extract_heredoc_headers(suffix, offset)
     pattern = /<<(\-|~)?([A-Za-z_][A-Za-z0-9_]*)/
     match = pattern.match(suffix)
-    return [suffix, [], ""] unless match
+    return [suffix, [], "", []] unless match
 
-    headers = [{delimiter: match[2], indent: !match[1].nil?, squiggly: match[1] == "~", quote: nil}]
-    trailing = suffix[match.end(0)..].to_s.gsub(pattern) do
-      headers << {delimiter: Regexp.last_match(2), indent: !Regexp.last_match(1).nil?, squiggly: Regexp.last_match(1) == "~", quote: nil}
-      ""
+    prefix = suffix[0...match.begin(0)]
+    headers = []
+    segments = []
+    trailing = +""
+    while match
+      start = offset + match.byteoffset(0).first
+      finish = offset + match.byteoffset(0).last
+      headers << {delimiter: match[2], indent: !match[1].nil?, squiggly: match[1] == "~", quote: nil,
+        offsets: [start, finish, :heredoc]}
+      position = match.end(0)
+      match = pattern.match(suffix, position)
+      segments << [trailing.bytesize, finish]
+      trailing << suffix[position...(match ? match.begin(0) : suffix.length)]
     end
-    [suffix[0...match.begin(0)], headers, trailing]
+    [prefix, headers, trailing, segments]
   end
 
-  def heredoc_suffix_tokens(source, line = @line)
-    suffix_lexer = self.class.new(source, filename: @filename)
+  def heredoc_suffix_tokens(source, line, segments)
+    suffix_lexer = self.class.new(source, filename: @filename, track_offsets: @track_offsets)
     suffix_lexer.instance_variable_set(:@line, line)
     suffix_lexer.context.begin_expression = false
     suffix_lexer.context.lex_state = :expr_end
     suffix_lexer.instance_variable_set(:@previous, :tSTRING_END)
-    tokens = suffix_lexer.each.to_a
-    tokens.pop if tokens.last == [0, nil]
+    tokens = []
+    suffix_lexer.each do |token|
+      next if token[0] == 0
+
+      offsets = suffix_lexer.token_offsets if @track_offsets
+      tokens << (offsets ? [*token, source_offsets(offsets, segments)] : token)
+    end
     if [:keyword_if, :keyword_unless, :keyword_while, :keyword_until, :keyword_rescue].include?(tokens.first&.first)
       token = {keyword_if: :modifier_if, keyword_unless: :modifier_unless,
         keyword_while: :modifier_while, keyword_until: :modifier_until,
         keyword_rescue: :modifier_rescue}.fetch(tokens.first.first)
-      tokens[0] = [token, tokens.first.last]
+      tokens[0] = [token, *tokens.first.drop(1)]
     end
     tokens
   end
@@ -1670,8 +1710,10 @@ class Lexer
   def load_queued_heredoc
     descriptor = @heredoc_queue.shift
     body = read_heredoc_body(descriptor.fetch(:delimiter), descriptor.fetch(:indent), descriptor.fetch(:squiggly), @index)
-    content = descriptor.fetch(:quote) == 39 ? [[:tSTRING_CONTENT, body]] : interpolated_content_tokens(body, @index)
-    @pending.concat([descriptor.fetch(:quote) == 96 ? [:tXSTRING_BEG, nil] : [:tSTRING_BEG, nil], *content, [:tSTRING_END, nil]])
+    content = descriptor.fetch(:quote) == 39 ? [[:tSTRING_CONTENT, body]] : interpolated_content_tokens(body, @index, @heredoc_body_segments)
+    header = [descriptor.fetch(:quote) == 96 ? :tXSTRING_BEG : :tSTRING_BEG, nil]
+    header << descriptor.fetch(:offsets) if @track_offsets
+    @pending.concat([header, *content, [:tSTRING_END, nil]])
   end
 
   def dedent_heredoc(body)

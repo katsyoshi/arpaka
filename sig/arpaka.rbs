@@ -8,8 +8,25 @@ module Arpaka
     def children: () -> Array[untyped]
   end
 
+  interface _Location
+    def filename: () -> String
+    def start_offset: () -> Integer
+    def end_offset: () -> Integer
+    def start_line: () -> Integer
+    def start_column: () -> Integer
+    def end_line: () -> Integer
+    def end_column: () -> Integer
+  end
+
+  interface _LocatedAST
+    def ast: () -> (_Program | _StructuredSource)
+    def location: (?untyped node) -> _Location?
+    def locations: () -> Hash[untyped, _Location?]
+  end
+
   interface _Frontend
     def parse: (String source, ?filename: String) -> (_Program | _StructuredSource)
+    def parse_with_locations: (String source, ?filename: String) -> _LocatedAST
   end
 
   def self.generate: (?ruby_source: String?, ?parse_y: String?, ?class_name: String, ?ast_type: (:detailed | :structured | String)) -> String

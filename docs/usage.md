@@ -113,6 +113,35 @@ at `MyRubyParser::AST::Program`; the generated runtime defaults `filename` to
 implementation details; callers do not provide tokens. Parsing state is not
 shared between calls.
 
+### Source locations
+
+Use `parse_with_locations(source, filename:)` to obtain the same AST with a
+source range index. It works with detailed and structured output.
+
+```ruby
+source = "value = 1\nvalue"
+result = MyLibrary::RubyParser.parse_with_locations(source, filename: "example.rb")
+node = result.ast.statements.last
+span = result.location(node)
+source.byteslice(span.start_offset...span.end_offset) # => "value"
+span.start_line                                       # => 2
+span.start_column                                     # => 0
+```
+
+Ranges use zero-based byte offsets and byte columns, one-based lines, and an
+exclusive end. `result.location` without an argument covers the whole source.
+Look up nodes from `result.ast` by identity, so equal nodes at different positions
+have distinct ranges.
+
+Ranges follow `RubyVM::AbstractSyntaxTree` where it has a matching node. A heredoc
+covers only its header, such as `<<~TEXT`, and a `when` or `rescue` clause extends
+to the last clause that follows it. A node created during normalization, such as
+the negation of `unless`, covers the nodes it was made from. The parameters of a
+block that declares none, including implicit ones such as `_1` and `it`, have no
+range, so `location` returns `nil`. Syntax errors
+raised by `parse_with_locations` expose the offending token range as
+`error.location` when available.
+
 ### Structural Tree output
 
 Structural Tree is a lightweight structural projection built from the detailed
@@ -157,7 +186,8 @@ are symbols; qualified constant paths are strings such as `"A::B"` or
 `"::A::B"`. A dynamic superclass is `nil`. The superclass is separate from
 `children`, which holds lexically nested definitions in source order. Each
 class or module reopen is a separate node. The source root carries the supplied
-filename, defaulting to `"(ruby)"`; definition nodes do not carry locations.
+filename, defaulting to `"(ruby)"`. Use `parse_with_locations` to look up the
+source ranges of projected definitions.
 
 Structured output includes declarations inside control flow and method bodies,
 but excludes calls such as `define_method`, mixins, reference resolution, and
@@ -218,7 +248,7 @@ RUBY_BOX=1 bundle exec arpaka sample generate \
 The frontend currently covers literals, assignments, calls, collections, and
 parts of control flow, blocks, methods, classes, modules, and related Ruby
 syntax. It is intended to expose a useful AST, not to promise full Ruby
-language equivalence. AST nodes currently do not have source locations.
+language equivalence.
 
 Important limitations include:
 

@@ -11,7 +11,8 @@ class Builder
   end.freeze
   private_constant :RULES
 
-  def initialize
+  def initialize(locations: nil)
+    @locations = locations
     @modifier_nodes = {}.compare_by_identity
     @locals = {}
     @block_local_scopes = []
@@ -303,6 +304,11 @@ class Builder
   end
 
   def rewrite_implicit_block_parameter_reads(value, implicit_names)
+    result = rewrite_implicit_block_parameter_reads_node(value, implicit_names)
+    @locations ? @locations.copy(value, result) : result
+  end
+
+  def rewrite_implicit_block_parameter_reads_node(value, implicit_names)
     return value unless implicit_names.include?(:"<it>")
     case value
     when Array
@@ -989,6 +995,11 @@ class Builder
   end
 
   def rewrite_local_reads(value, local_names, for_target_names = [])
+    result = rewrite_local_reads_node(value, local_names, for_target_names)
+    @locations ? @locations.copy(value, result) : result
+  end
+
+  def rewrite_local_reads_node(value, local_names, for_target_names)
     case value
     when Array
       result = value.map { |item| rewrite_local_reads(item, local_names, for_target_names) }
@@ -1002,7 +1013,9 @@ class Builder
         value.arguments.is_a?(Array) && value.arguments.length == 1 &&
         value.arguments.first.is_a?(AST::ArrayLiteral)
       arguments = rewrite_local_reads(value.arguments.first.elements, local_names, for_target_names)
-      return AST::ReceiverCall.new(AST::LocalRead.new(value.name), :".", :[], arguments)
+      receiver = AST::LocalRead.new(value.name)
+      @locations&.copy_name(value, receiver)
+      return AST::ReceiverCall.new(receiver, :".", :[], arguments)
     end
     if type == "BareCall" && local_names.include?(value.name)
       return AST::LocalRead.new(value.name)
@@ -1059,6 +1072,11 @@ class Builder
   end
 
   def rewrite_shadowed_local_reads(value, local_names)
+    result = rewrite_shadowed_local_reads_node(value, local_names)
+    @locations ? @locations.copy(value, result) : result
+  end
+
+  def rewrite_shadowed_local_reads_node(value, local_names)
     case value
     when Array
       result = value.map { |item| rewrite_shadowed_local_reads(item, local_names) }

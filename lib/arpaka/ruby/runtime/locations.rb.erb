@@ -1,0 +1,190 @@
+Location = Data.define(:filename, :start_offset, :end_offset,
+  :start_line, :start_column, :end_line, :end_column)
+
+LocatedAST = Data.define(:ast, :locations) do
+  def location(node = ast)
+    locations[node]
+  end
+end
+
+class LocationIndex
+  def initialize(lexer, source, filename)
+    @lexer = lexer
+    @filename = filename.to_s.dup.freeze
+    @length = source.bytesize
+    @line_starts = [0]
+    source.each_byte.with_index do |byte, offset|
+      @line_starts << offset + 1 if byte == 10
+    end
+    @stack = []
+    @items = []
+    @ranges = {}.compare_by_identity
+  end
+
+  # Statement terminators separate nodes and do not belong to any of them.
+  def shift(token)
+    @stack << (["\n", ";"].include?(token) ? nil : @lexer.token_offsets)
+    @items << nil
+  end
+
+  def reduce(length, result)
+    offsets = @stack.pop(length)
+    range = if offsets.length > 1 && offsets.first&.at(2) == :heredoc
+      offsets.first.take(2)
+    else
+      cover(offsets)
+    end
+    @stack << range
+    @items << item_ranges(result, @items.pop(length), range)
+    return unless range
+
+    if node?(result)
+      @ranges[result] ||= range
+      record_parts(result, offsets)
+    elsif result.is_a?(Array)
+      record_items(result, offsets, range)
+    elsif result.is_a?(String)
+      # Words become nodes when the whole list is reduced.
+      @ranges[result] ||= range
+    end
+  end
+
+  def copy(original, replacement)
+    @ranges[replacement] = @ranges[original] if @ranges[original]
+    replacement
+  end
+
+  # Locates a node made from the name at the start of a call.
+  def copy_name(call, node)
+    start = @ranges[call]&.first
+    @ranges[node] = [start, start + call.name.to_s.bytesize] if start
+    node
+  end
+
+  def token_location
+    offsets = @lexer.token_offsets
+    location(*offsets.take(2)) if offsets
+  end
+
+  def finish(ast)
+    @ranges[ast] = [0, @length]
+    locations = {}.compare_by_identity
+    visit(ast, locations)
+    LocatedAST.new(ast, locations.freeze)
+  end
+
+  private
+
+  def node?(value)
+    value.is_a?(Data) && value.class.name&.start_with?("#{AST.name}::")
+  end
+
+  def cover(offsets)
+    offsets = offsets.compact
+    [offsets.map(&:first).min, offsets.map { |offset| offset.at(1) }.max] unless offsets.empty?
+  end
+
+  def record(node, offsets)
+    return if !node?(node) || @ranges.key?(node)
+
+    range = cover(offsets)
+    @ranges[node] = range if range
+  end
+
+  # Parameter lists hold names, and nodes that an action made from names. Keep the
+  # range of each item to locate those nodes.
+  def item_ranges(result, parts, range)
+    return unless range
+
+    # A destructured list is wrapped in another list.
+    result = result.first if result.is_a?(Array) && result.length == 1 && result.first.is_a?(Array)
+    return [range] unless result.is_a?(Array) && parameter?(result.last)
+
+    ranges = parts.compact.flatten(1)
+    return [range] unless ranges.length == result.length
+
+    result.zip(ranges) { |item, item_range| record(item, [item_range]) }
+    ranges
+  end
+
+  def parameter?(value)
+    value.is_a?(Symbol) || value.is_a?(AST::BlockParameters) || value.is_a?(AST::Parameter)
+  end
+
+  # Nodes that an action creates together with the node for the whole production.
+  def record_parts(node, offsets)
+    case node
+    when AST::Pair
+      record(node.key, offsets.length > 1 ? offsets[0...-1] : offsets)
+      record(node.value, offsets.last(1))
+    when AST::OpAssign
+      # The target is followed by the operator, lex_ctxt and the value.
+      record(node.target, offsets[0...-3])
+    when AST::BlockCall
+      record(node.call, offsets[0...-1])
+    when AST::BlockPass, AST::Splat
+      # An anonymous argument is one token, which also stands for its value.
+      record(node.value, offsets.last(1))
+    when AST::BlockParameters
+      locals = node.value.last if node.value.is_a?(Array)
+      record(locals, offsets.last(2).first(1)) if locals.is_a?(AST::BlockParameters) && locals.kind == :locals
+    when AST::Pattern
+      record(node.values.first, offsets.last(1)) if node.kind == :pin
+    when AST::Case
+      # `value in pattern` has no source for its results.
+      [node.whens.last&.body, node.else_body].each { |body| record(body.first, offsets) if body.is_a?(Array) }
+    when AST::InterpolatedString
+      # %I turns its words into dynamic symbols with the same parts.
+      @ranges[node.parts] ||= @ranges[node]
+    end
+  end
+
+  # Clauses and trailing arguments that an action returns in a list.
+  def record_items(items, offsets, range)
+    case items.first
+    when AST::When, AST::RescueClause
+      record(items.first, [range])
+    end
+    case items.last
+    when AST::BlockPass
+      record(items.last, [range])
+    when AST::Splat
+      record(items.last, offsets.last(2))
+    when AST::Pair
+      record(items.last, offsets)
+      record(items.last.key, offsets.first(1))
+      record(items.last.value, offsets.last(1))
+    end
+  end
+
+  def visit(value, locations)
+    case value
+    when Array
+      value.each { |item| visit(item, locations) }
+    when Data
+      return if locations.key?(value)
+      return unless node?(value)
+
+      # Reserve the position so that a node precedes its children.
+      locations[value] = nil
+      children = value.members.map { |member| value.public_send(member) }
+      children.each { |child| visit(child, locations) }
+      # A node that normalization created covers the nodes it was made from.
+      range = @ranges[value] ||= (@ranges[value.parts] if value.is_a?(AST::DynamicSymbol)) ||
+        cover(children.flatten.map { |child| @ranges[child] })
+      locations[value] = range && location(*range)
+    end
+  end
+
+  def location(start_offset, end_offset)
+    start_line, start_column = position(start_offset)
+    end_line, end_column = position(end_offset)
+    Location.new(@filename, start_offset, end_offset, start_line, start_column, end_line, end_column)
+  end
+
+  def position(offset)
+    line = @line_starts.bsearch_index { |start| start > offset } || @line_starts.length
+    [line, offset - @line_starts.fetch(line - 1)]
+  end
+end
+private_constant :LocationIndex

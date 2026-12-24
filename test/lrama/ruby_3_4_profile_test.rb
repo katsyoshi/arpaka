@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "../location_compatibility_helper"
 require_relative "../parameter_compatibility_helper"
 require_relative "../pattern_compatibility_helper"
 require_relative "../profile_builder_helper"
@@ -67,6 +68,19 @@ class Ruby34ProfileTest < Test::Unit::TestCase
     # Ruby 4.0 still drops part of these two forms.
     (SyntaxCompatibility.sources + ["def m = foo 1 rescue 2", "foo 1 do end.bar 2"]).each do |source|
       assert_equal(SyntaxCompatibility.rubyvm(source), SyntaxCompatibility.arpaka(frontend, source), source)
+    end
+  end
+
+  test "Ruby 3.4 source ranges agree with RubyVM" do
+    parse_y = ENV["RUBY_3_4_PARSE_Y"]
+    omit("Set RUBY_3_4_PARSE_Y to the profile's parse.y") unless parse_y
+
+    frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby34LocationFrontend")
+    LocationCompatibility::SOURCES.each do |source|
+      assert_equal([], LocationCompatibility.mismatches(frontend, source), source)
+    end
+    LocationCompatibility::LOCATED_SOURCES.each do |source|
+      assert_equal([], LocationCompatibility.unlocated(frontend, source), source)
     end
   end
 end
