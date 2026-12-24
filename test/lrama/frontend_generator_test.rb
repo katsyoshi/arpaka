@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "../../tool/external_sources"
 require_relative "../generated_frontend_helper"
 require "arpaka/cli"
 require "tmpdir"
@@ -52,6 +53,21 @@ class FrontendGeneratorTest < Test::Unit::TestCase
     assert_not_equal(first::AST::Program, second::AST::Program)
     assert_equal(2, second.parse("2").statements.first.value)
     assert_equal(1, first.parse("1").statements.first.value)
+  end
+
+  test "generated frontends load and parse without Ruby warnings" do
+    sources = [{ ruby_source: RUBY_SOURCE }, *%w[ruby_3_3 ruby_3_4].map do |name|
+      { parse_y: ExternalSources.path(name) || omit("Run rake test:sources") }
+    end]
+    Dir.mktmpdir do |directory|
+      sources.each do |source|
+        path = File.join(directory, "frontend.rb")
+        File.write(path, Arpaka.generate(**source, class_name: "WarningFrontend"))
+        code = 'require ARGV.fetch(0); WarningFrontend.parse_with_locations("a, *b = 1; f { |x| /x/ }")'
+        output, status = Open3.capture2e({ "RUBY_BOX" => nil, "RUBYOPT" => nil }, RbConfig.ruby, "-w", "-e", code, path)
+        assert_equal(["", true], [output, status.success?], source.to_s)
+      end
+    end
   end
 
   test "namespaced generated classes define namespaces and compile returns the class" do

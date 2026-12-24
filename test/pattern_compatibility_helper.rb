@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "rubyvm_reference_helper"
 require_relative "../benchmark/compatibility"
 
 # Pattern syntax shared by every supported Ruby grammar profile.
@@ -95,7 +96,7 @@ module PatternCompatibility
   end
 
   def self.rubyvm(source)
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
     normalized = Compatibility::Normalizer.new.rubyvm(tree.children.fetch(2))
     normalized.first == :sequence ? normalized : [:sequence, [normalized]]
   end

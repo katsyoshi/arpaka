@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "../../tool/external_sources"
 require_relative "../location_compatibility_helper"
 require_relative "../parameter_compatibility_helper"
 require_relative "../pattern_compatibility_helper"
@@ -71,8 +72,7 @@ class Ruby33ProfileTest < Test::Unit::TestCase
   end
 
   test "generated Ruby 3.3 frontend reports unsupported syntax with rule metadata" do
-    parse_y = ENV["RUBY_3_3_PARSE_Y"]
-    omit("Set RUBY_3_3_PARSE_Y to Ruby 3.3.10 parse.y") unless parse_y
+    parse_y = ExternalSources.path("ruby_3_3") || omit("Run rake test:sources")
 
     frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby33RegressionFrontend")
     { "alias $x $1" => 29, "$1 += foo 2" => 53, "$1 += 2" => 229 }.each do |source, id|
@@ -88,8 +88,7 @@ class Ruby33ProfileTest < Test::Unit::TestCase
   end
 
   test "Ruby 3.3 patterns agree with RubyVM" do
-    parse_y = ENV["RUBY_3_3_PARSE_Y"]
-    omit("Set RUBY_3_3_PARSE_Y to the profile's parse.y") unless parse_y
+    parse_y = ExternalSources.path("ruby_3_3") || omit("Run rake test:sources")
 
     frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby33PatternFrontend")
     PatternCompatibility.sources.each do |source|
@@ -98,8 +97,7 @@ class Ruby33ProfileTest < Test::Unit::TestCase
   end
 
   test "Ruby 3.3 parameters agree with RubyVM" do
-    parse_y = ENV["RUBY_3_3_PARSE_Y"]
-    omit("Set RUBY_3_3_PARSE_Y to the profile's parse.y") unless parse_y
+    parse_y = ExternalSources.path("ruby_3_3") || omit("Run rake test:sources")
 
     frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby33ParameterFrontend")
     ParameterCompatibility.sources.each do |source|
@@ -113,8 +111,7 @@ class Ruby33ProfileTest < Test::Unit::TestCase
   end
 
   test "Ruby 3.3 syntax agrees with RubyVM" do
-    parse_y = ENV["RUBY_3_3_PARSE_Y"]
-    omit("Set RUBY_3_3_PARSE_Y to the profile's parse.y") unless parse_y
+    parse_y = ExternalSources.path("ruby_3_3") || omit("Run rake test:sources")
 
     frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby33SyntaxFrontend")
     # Ruby 4.0 still drops part of these two forms.
@@ -124,8 +121,7 @@ class Ruby33ProfileTest < Test::Unit::TestCase
   end
 
   test "Ruby 3.3 ASTs have the same meaning as RubyVM" do
-    parse_y = ENV["RUBY_3_3_PARSE_Y"]
-    omit("Set RUBY_3_3_PARSE_Y to the profile's parse.y") unless parse_y
+    parse_y = ExternalSources.path("ruby_3_3") || omit("Run rake test:sources")
 
     frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby33MeaningFrontend")
     RubyVMCompatibility::SOURCES.each do |source|
@@ -134,8 +130,7 @@ class Ruby33ProfileTest < Test::Unit::TestCase
   end
 
   test "Ruby 3.3 source ranges agree with RubyVM" do
-    parse_y = ENV["RUBY_3_3_PARSE_Y"]
-    omit("Set RUBY_3_3_PARSE_Y to the profile's parse.y") unless parse_y
+    parse_y = ExternalSources.path("ruby_3_3") || omit("Run rake test:sources")
 
     frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby33LocationFrontend")
     LocationCompatibility::SOURCES.each do |source|

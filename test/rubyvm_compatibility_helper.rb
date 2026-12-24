@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "rubyvm_reference_helper"
 require_relative "../benchmark/compatibility/normalizer"
 
 # Compares the meaning of ASTs with RubyVM::AbstractSyntaxTree.
@@ -708,7 +709,7 @@ module RubyVMCompatibility
   module_function
 
   def rubyvm(source)
-    root = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false).children.fetch(2)
+    root = RubyVMReference.parse(source, keep_script_lines: false).children.fetch(2)
     result = Compatibility::Normalizer.new.rubyvm(root)
     result&.first == :sequence ? result : [:sequence, result.nil? ? [] : [result]]
   end

@@ -3,6 +3,7 @@
 require "bundler/gem_tasks"
 require "rake/testtask"
 require "shellwords"
+require_relative "tool/external_sources"
 
 Rake::TestTask.new(:test) do |t|
   t.libs << "test"
@@ -12,6 +13,15 @@ Rake::TestTask.new(:test) do |t|
   # the other tests.
   t.test_files = FileList["test/**/*_test.rb"].exclude("test/benchmark_compatibility_test.rb")
 end
+
+namespace :test do
+  desc "Download the pinned Ruby 3.x grammars and TRICK programs used by tests"
+  task :sources do
+    ExternalSources.fetch
+  end
+end
+
+task test: "test:sources"
 
 namespace :ruby do
   desc "Generate a standalone Ruby frontend (requires OUTPUT; optional RUBY_SOURCE)"

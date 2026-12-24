@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "../../tool/external_sources"
 require_relative "../location_compatibility_helper"
 require_relative "../parameter_compatibility_helper"
 require_relative "../pattern_compatibility_helper"
@@ -24,10 +25,10 @@ class Ruby34ProfileTest < Test::Unit::TestCase
 
   test "does not collapse self receivers into the self symbol" do
     assert_equal([:self], Compatibility::Normalizer.new.rubyvm(
-      RubyVM::AbstractSyntaxTree.parse("self", keep_script_lines: false).children.fetch(2)))
+      RubyVMReference.parse("self", keep_script_lines: false).children.fetch(2)))
 
     source = "self::Outer::Inner"
-    tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
+    tree = RubyVMReference.parse(source, keep_script_lines: false)
     normalized = Compatibility::Normalizer.new.rubyvm(tree.children.fetch(2))
     assert_equal([:constant_path,
       [:constant_path, [:self], [:symbol, [:bytes, "4f75746572", "US-ASCII"]]],
@@ -39,8 +40,7 @@ class Ruby34ProfileTest < Test::Unit::TestCase
   end
 
   test "Ruby 3.4 patterns agree with RubyVM" do
-    parse_y = ENV["RUBY_3_4_PARSE_Y"]
-    omit("Set RUBY_3_4_PARSE_Y to the profile's parse.y") unless parse_y
+    parse_y = ExternalSources.path("ruby_3_4") || omit("Run rake test:sources")
 
     frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby34PatternFrontend")
     PatternCompatibility.sources.each do |source|
@@ -49,8 +49,7 @@ class Ruby34ProfileTest < Test::Unit::TestCase
   end
 
   test "Ruby 3.4 parameters agree with RubyVM" do
-    parse_y = ENV["RUBY_3_4_PARSE_Y"]
-    omit("Set RUBY_3_4_PARSE_Y to the profile's parse.y") unless parse_y
+    parse_y = ExternalSources.path("ruby_3_4") || omit("Run rake test:sources")
 
     frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby34ParameterFrontend")
     ParameterCompatibility.sources.each do |source|
@@ -62,8 +61,7 @@ class Ruby34ProfileTest < Test::Unit::TestCase
   end
 
   test "Ruby 3.4 syntax agrees with RubyVM" do
-    parse_y = ENV["RUBY_3_4_PARSE_Y"]
-    omit("Set RUBY_3_4_PARSE_Y to the profile's parse.y") unless parse_y
+    parse_y = ExternalSources.path("ruby_3_4") || omit("Run rake test:sources")
 
     frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby34SyntaxFrontend")
     # Ruby 4.0 still drops part of these two forms.
@@ -73,8 +71,7 @@ class Ruby34ProfileTest < Test::Unit::TestCase
   end
 
   test "Ruby 3.4 ASTs have the same meaning as RubyVM" do
-    parse_y = ENV["RUBY_3_4_PARSE_Y"]
-    omit("Set RUBY_3_4_PARSE_Y to the profile's parse.y") unless parse_y
+    parse_y = ExternalSources.path("ruby_3_4") || omit("Run rake test:sources")
 
     frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby34MeaningFrontend")
     (RubyVMCompatibility::SOURCES + RubyVMCompatibility::SOURCES_SINCE_3_4).each do |source|
@@ -83,8 +80,7 @@ class Ruby34ProfileTest < Test::Unit::TestCase
   end
 
   test "Ruby 3.4 source ranges agree with RubyVM" do
-    parse_y = ENV["RUBY_3_4_PARSE_Y"]
-    omit("Set RUBY_3_4_PARSE_Y to the profile's parse.y") unless parse_y
+    parse_y = ExternalSources.path("ruby_3_4") || omit("Run rake test:sources")
 
     frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby34LocationFrontend")
     LocationCompatibility::SOURCES.each do |source|

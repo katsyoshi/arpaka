@@ -14,10 +14,11 @@ module AST
   Assignment = Data.define(:target, :value)
   OpAssign = Data.define(:target, :operator, :value)
   MultipleAssign = Data.define(:targets, :rest, :post, :value) do
-    constructor = method(:new)
-    define_singleton_method(:new) do |targets, value = nil, rest: nil, post: nil|
-      constructor.call(Array(targets).freeze, rest, Array(post).freeze, value)
-    end
+    singleton_class.prepend(Module.new do
+      def new(targets, value = nil, rest: nil, post: nil)
+        super(Array(targets).freeze, rest, Array(post).freeze, value)
+      end
+    end)
   end
   Field = Data.define(:receiver, :operator, :name)
   Alias = Data.define(:kind, :new_name, :old_name)
@@ -40,10 +41,11 @@ module AST
   BlockParameters = Data.define(:kind, :value)
   Parameter = Data.define(:kind, :name, :value)
   BlockCall = Data.define(:call, :parameters, :body, :style) do
-    constructor = method(:new)
-    define_singleton_method(:new) do |call, parameters, body, style = nil|
-      constructor.call(call, parameters, body, style)
-    end
+    singleton_class.prepend(Module.new do
+      def new(call, parameters, body, style = nil)
+        super(call, parameters, body, style)
+      end
+    end)
 
     def ==(other)
       other.is_a?(self.class) &&
@@ -62,10 +64,11 @@ module AST
   AbsoluteConstant = Data.define(:name)
   Rescue = Data.define(:expression, :fallback)
   RegexpLiteral = Data.define(:value, :options, :encoding, :once) do
-    constructor = method(:new)
-    define_singleton_method(:new) do |value, options = 0, encoding = nil, once = false|
-      constructor.call(value, options, encoding, once)
-    end
+    singleton_class.prepend(Module.new do
+      def new(value, options = 0, encoding = nil, once = false)
+        super(value, options, encoding, once)
+      end
+    end)
   end
   XStringLiteral = Data.define(:value)
   For = Data.define(:variable, :enumerable, :body)
