@@ -55,6 +55,13 @@ class FrontendGeneratorTest < Test::Unit::TestCase
     assert_equal(1, first.parse("1").statements.first.value)
   end
 
+  test "each Action is defined once" do
+    source = File.read(File.expand_path("../../lib/arpaka/ruby/actions.rb", __dir__))
+    ids = source.scan(/\b(\d+) => \["/).flatten
+    assert_equal(Arpaka::Ruby::Actions::ACTIONS.length, ids.length)
+    assert_equal([], ids.tally.select { |_id, count| count > 1 }.keys)
+  end
+
   test "generated frontends load and parse without Ruby warnings" do
     sources = [{ ruby_source: RUBY_SOURCE }, *%w[ruby_3_3 ruby_3_4].map do |name|
       { parse_y: ExternalSources.path(name) || omit("Run rake test:sources") }

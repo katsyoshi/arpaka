@@ -61,7 +61,7 @@ module ExternalSources
     partial = "#{target}.part"
     FileUtils.rm_rf(partial)
     FileUtils.mkdir_p(partial)
-    git("init", "-q", directory: partial)
+    git("init", "-q", "--initial-branch=main", directory: partial)
     git("fetch", "-q", "--depth", "1", url, revision, directory: partial)
     git("checkout", "-q", "FETCH_HEAD", directory: partial)
     File.rename(partial, target)
