@@ -9,12 +9,10 @@ Pull request CI is the fast, required check for the repository itself. It
 verifies that the generated frontend and the test suite still work on the
 supported Ruby versions.
 
-The compatibility runner's Ractor mode is experimental. It is separate from
-the repository test suite: ordinary tests execute the Thread compatibility
-path, while Ruby Box/Ractor compatibility test cases are currently omitted by
-default. To opt into those test cases, set
-`ARPAKA_RUN_RACTOR_TESTS=1`. Generate a frontend first in a Ruby Box, then run
-the runner without a Ruby Box:
+The compatibility runner's Ractor mode is experimental. `rake test:compatibility`
+tests both its Thread and Ractor modes. Ruby 4.0 cannot create a Ruby Box after a
+Ractor has started in the same process, so generate a frontend first in a Ruby
+Box, then run the runner without a Ruby Box:
 
 ```sh
 RUBY_BOX=1 OUTPUT=/tmp/arpaka-frontend.rb bundle exec rake ruby:generate

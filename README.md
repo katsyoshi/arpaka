@@ -413,12 +413,11 @@ The normal test suite checks the comparison machinery and known semantic-loss
 examples. External corpus comparison is an explicit task, separate from the
 speed benchmark and the default CI checks.
 
-The normal compatibility tests run the Thread path. Ruby Box/Ractor
-compatibility tests are currently omitted by default because of Ruby 4.0's
-Ruby Box/Ractor constraints; opt into those tests with
-`ARPAKA_RUN_RACTOR_TESTS=1`. This test-suite setting is separate from the
-compatibility runner's `--parallel ractor` mode, which remains available as an
-experimental, explicitly selected benchmark mode.
+`rake test:compatibility` tests the comparison tool, including its Thread and
+Ractor modes, and is part of the default task. The Ractor tests compare in a
+separate process without Ruby Box, because Ruby 4.0 cannot create a Ruby Box after
+a Ractor has started in the same process. The runner's `--parallel ractor` mode
+remains experimental.
 
 ## License
 

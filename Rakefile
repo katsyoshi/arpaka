@@ -8,13 +8,18 @@ require_relative "tool/external_sources"
 Rake::TestTask.new(:test) do |t|
   t.libs << "test"
   t.libs << "lib"
-  # The compatibility check exercises Ruby::Box and Ractor in a dedicated
-  # process. Keep it out of the regular suite so Box state cannot leak into
-  # the other tests.
+  # `test:compatibility` runs the comparison tool's tests in their own process.
   t.test_files = FileList["test/**/*_test.rb"].exclude("test/benchmark_compatibility_test.rb")
 end
 
 namespace :test do
+  desc "Test the tool that compares generated Ruby ASTs with RubyVM"
+  Rake::TestTask.new(:compatibility) do |t|
+    t.libs << "test"
+    t.libs << "lib"
+    t.test_files = ["test/benchmark_compatibility_test.rb"]
+  end
+
   desc "Download the pinned Ruby 3.x grammars and TRICK programs used by tests"
   task :sources do
     ExternalSources.fetch
@@ -43,7 +48,7 @@ namespace :package do
   end
 end
 
-task default: ["ruby:check", :test, "package:check"]
+task default: ["ruby:check", :test, "test:compatibility", "package:check"]
 
 namespace :benchmark do
   desc "Benchmark Ruby source and token parsing"
