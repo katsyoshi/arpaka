@@ -137,7 +137,8 @@ Ranges follow `RubyVM::AbstractSyntaxTree` where it has a matching node. A hered
 covers only its header, such as `<<~TEXT`, and a `when` or `rescue` clause extends
 to the last clause that follows it. A node created during normalization, such as
 the negation of `unless`, covers the nodes it was made from. The parameters of a
-block that declares none have no range, so `location` returns `nil`. Syntax errors
+block that declares none, including implicit ones such as `_1` and `it`, have no
+range, so `location` returns `nil`. Syntax errors
 raised by `parse_with_locations` expose the offending token range as
 `error.location` when available.
 

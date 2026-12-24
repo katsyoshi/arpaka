@@ -21,6 +21,22 @@ module LocationCompatibility
     "class A < B; def x; end; end\nmodule C::D; end\nclass << self; a; end\n"
   ].freeze
 
+  PARAMETERS = ["a", "*r", "*", "a, *r, y, z", "*, z", "a, o = 1", "a, o = 1, *r, z, k:, l: 1, **m, &b",
+    "o = 1, z", "**nil", "**", "&", "*r, z, &b", "(a, b), c", "(a, *b, c)", "(*, c)", "(*b)",
+    "(a, (b, *c), d)", "a, (b, c), *r, (d, *e, f)"].freeze
+
+  # Sources in which every node except the parameters of a plain block has a range.
+  LOCATED_SOURCES = (SOURCES + PARAMETERS.flat_map do |parameters|
+    ["f { |#{parameters}| }", "->(#{parameters}) {}", "def m(#{parameters}); end"]
+  end + [
+    "f { |a,| }", "f { |a, *r, z; b, c| }", "f { |;b| }", "-> a, *r, z { }",
+    "a, (b, *c), *d, e = 1", "for a, *b in c do end", "alias a b", "undef a, :b",
+    "case x\nin [a, *b, c] then 1\nin {k:, l: 1, **m} if a then 2\nin A(b) | nil => z\nin ^y\nin [*, 1, *]\nend",
+    "x in {a:}", "x => [a, *]", "p(*a, **b, &c)", "p(a:, b: 1, \"c\": 2, f => 1)", "[*a, 1, **b]",
+    "class A::B < C; end", "def self.c=(v); end", "A::B::C", "a&.b(1) { }", "a[1, 2] ||= 3", "a = 1, *b",
+    "@a, @@b, $c, D, E::F, g.h = 1", "a ? b : c", "(..1)", "/(?<z>a)/ =~ b; z", "a b c, d: 1 do |e| end"
+  ]).freeze
+
   # RubyVM has no node for these, or gives it another meaning.
   UNCOMPARED = %w[Program Pair BlockParameters].freeze
 
@@ -42,15 +58,22 @@ module LocationCompatibility
     end
   end
 
-  def nodes(value)
+  def unlocated(frontend, source)
+    result = frontend.parse_with_locations(source)
+    nodes(result.ast, targets: true).select { |node| result.location(node).nil? }.reject do |node|
+      node.is_a?(frontend::AST::BlockParameters) && node.kind == :none
+    end
+  end
+
+  def nodes(value, targets: false)
     case value
-    when Array then value.flat_map { |item| nodes(item) }
+    when Array then value.flat_map { |item| nodes(item, targets: targets) }
     when Data
       # RubyVM has no node for the target of an assignment.
       members = value.members
-      members -= [:name] if value.class.name.end_with?("::LocalWrite")
-      members -= [:target] if value.class.name.end_with?("Assign", "Assignment")
-      [value] + members.flat_map { |member| nodes(value.public_send(member)) }
+      members -= [:name] if !targets && value.class.name.end_with?("::LocalWrite")
+      members -= [:target] if !targets && value.class.name.end_with?("Assign", "Assignment")
+      [value] + members.flat_map { |member| nodes(value.public_send(member), targets: targets) }
     else []
     end
   end

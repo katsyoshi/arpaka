@@ -79,5 +79,8 @@ class Ruby34ProfileTest < Test::Unit::TestCase
     LocationCompatibility::SOURCES.each do |source|
       assert_equal([], LocationCompatibility.mismatches(frontend, source), source)
     end
+    LocationCompatibility::LOCATED_SOURCES.each do |source|
+      assert_equal([], LocationCompatibility.unlocated(frontend, source), source)
+    end
   end
 end

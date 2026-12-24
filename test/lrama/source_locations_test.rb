@@ -71,6 +71,25 @@ class SourceLocationsTest < Test::Unit::TestCase
     end)
   end
 
+  test "every written node has a range" do
+    LocationCompatibility::LOCATED_SOURCES.each do |source|
+      assert_equal([], LocationCompatibility.unlocated(GeneratedRubyFrontend, source), source)
+    end
+  end
+
+  test "destructured, rest and block-local parameters have their own ranges" do
+    source = "f { |a, *r, (c, *d), z; q, w| }"
+    result = GeneratedRubyFrontend.parse_with_locations(source)
+    parameters = LocationCompatibility.nodes(result.ast).grep(GeneratedRubyFrontend::AST::BlockParameters)
+    ranges = parameters.map do |node|
+      span = result.location(node)
+      [node.kind, source.byteslice(span.start_offset...span.end_offset)]
+    end
+
+    assert_equal([[:required, "|a, *r, (c, *d), z; q, w|"], [:rest, "*r"], [:post, "(c, *d)"],
+      [:destructured, "(c, *d)"], [:rest, "*d"], [:post, "z"], [:locals, "q, w"]], ranges)
+  end
+
   test "source ranges agree with RubyVM" do
     LocationCompatibility::SOURCES.each do |source|
       assert_equal([], LocationCompatibility.mismatches(GeneratedRubyFrontend, source), source)

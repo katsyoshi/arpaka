@@ -17,12 +17,14 @@ class LocationIndex
       @line_starts << offset + 1 if byte == 10
     end
     @stack = []
+    @items = []
     @ranges = {}.compare_by_identity
   end
 
   # Statement terminators separate nodes and do not belong to any of them.
   def shift(token)
     @stack << (["\n", ";"].include?(token) ? nil : @lexer.token_offsets)
+    @items << nil
   end
 
   def reduce(length, result)
@@ -33,6 +35,7 @@ class LocationIndex
       cover(offsets)
     end
     @stack << range
+    @items << item_ranges(result, @items.pop(length), range)
     return unless range
 
     if node?(result)
@@ -88,6 +91,26 @@ class LocationIndex
     @ranges[node] = range if range
   end
 
+  # Parameter lists hold names, and nodes that an action made from names. Keep the
+  # range of each item to locate those nodes.
+  def item_ranges(result, parts, range)
+    return unless range
+
+    # A destructured list is wrapped in another list.
+    result = result.first if result.is_a?(Array) && result.length == 1 && result.first.is_a?(Array)
+    return [range] unless result.is_a?(Array) && parameter?(result.last)
+
+    ranges = parts.compact.flatten(1)
+    return [range] unless ranges.length == result.length
+
+    result.zip(ranges) { |item, item_range| record(item, [item_range]) }
+    ranges
+  end
+
+  def parameter?(value)
+    value.is_a?(Symbol) || value.is_a?(AST::BlockParameters) || value.is_a?(AST::Parameter)
+  end
+
   # Nodes that an action creates together with the node for the whole production.
   def record_parts(node, offsets)
     case node
@@ -102,6 +125,14 @@ class LocationIndex
     when AST::BlockPass, AST::Splat
       # An anonymous argument is one token, which also stands for its value.
       record(node.value, offsets.last(1))
+    when AST::BlockParameters
+      locals = node.value.last if node.value.is_a?(Array)
+      record(locals, offsets.last(2).first(1)) if locals.is_a?(AST::BlockParameters) && locals.kind == :locals
+    when AST::Pattern
+      record(node.values.first, offsets.last(1)) if node.kind == :pin
+    when AST::Case
+      # `value in pattern` has no source for its results.
+      [node.whens.last&.body, node.else_body].each { |body| record(body.first, offsets) if body.is_a?(Array) }
     when AST::InterpolatedString
       # %I turns its words into dynamic symbols with the same parts.
       @ranges[node.parts] ||= @ranges[node]
@@ -119,6 +150,10 @@ class LocationIndex
       record(items.last, [range])
     when AST::Splat
       record(items.last, offsets.last(2))
+    when AST::Pair
+      record(items.last, offsets)
+      record(items.last.key, offsets.first(1))
+      record(items.last.value, offsets.last(1))
     end
   end
 
