@@ -23,7 +23,6 @@ jobs:
       matrix:
         ruby:
           - '4.0'
-          - '4.1'
           - 'head'
 
     steps:
@@ -52,7 +51,6 @@ jobs:
       matrix:
         ruby:
           - '4.0'
-          - '4.1'
           - 'head'
 
     steps:
