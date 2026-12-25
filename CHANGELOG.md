@@ -1,4 +1,4 @@
-## [Unreleased]
+## [2.2.0]
 
 - Added a source profile for the Ruby 4.1 grammar.
 - Sped up the lexer of generated frontends. Identifiers, blanks, comments and
