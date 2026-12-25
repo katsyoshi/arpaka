@@ -102,6 +102,6 @@ module PatternCompatibility
   end
 
   def self.arpaka(frontend, source)
-    Compatibility::Normalizer.new.arpaka(frontend.parse(source))
+    RubyVMReference.keyword_arguments_as_hash(Compatibility::Normalizer.new.arpaka(frontend.parse(source)))
   end
 end

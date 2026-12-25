@@ -124,6 +124,7 @@ module Arpaka
             [shapes.fetch(rule.fetch("id")), action] if action
           end.to_h
           CURRENT.merge(changes, "actions" => {}.freeze, "compatibility_actions" => {}.freeze,
+            "runtime" => CURRENT.fetch("runtime").merge(changes.fetch("runtime")).freeze,
             "rules" => inherited.merge(changes.fetch("rules")).freeze).freeze
         end
       end

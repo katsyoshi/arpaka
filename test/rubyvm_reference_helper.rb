@@ -15,4 +15,12 @@ module RubyVMReference
   ensure
     VERBOSE_BINDING.eval("$VERBOSE = #{verbose.inspect}")
   end
+
+  # RubyVM represents keyword arguments as HASH, like hash literals.
+  def keyword_arguments_as_hash(tree)
+    return tree unless tree.is_a?(Array)
+
+    tree = tree.map { |item| keyword_arguments_as_hash(item) }
+    tree.first == :keyword_arguments ? [:hash, *tree.drop(1)] : tree
+  end
 end
