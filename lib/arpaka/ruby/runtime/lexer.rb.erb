@@ -2,12 +2,12 @@
 # the parser needs the same small amount of lexical context that CRuby
 # keeps in its parser (EXPR_BEG/EXPR_END and delimiter nesting).
 class LexicalContext
-  attr_accessor :begin_expression, :condition_do, :condition_line,
-    :ternary_depth, :lambda_pending, :alias_context, :argument_label,
+  attr_accessor :begin_expression, :condition_line,
+    :ternary_depth, :alias_context, :argument_label,
     :lex_state, :command_start, :label_pending, :singleton_class_depth, :control_depth,
-    :method_header, :method_body_start, :command_arguments, :local_scope,
+    :method_header, :method_body_start, :local_scope,
     :definition_depth
-  attr_reader :delimiter_stack, :cmdarg_stack, :condition_stack,
+  attr_reader :delimiter_stack, :cmdarg_stack, :level_token, :after_argument_parenthesis,
     :token_history, :state_history, :block_stack, :scope_stack, :parser_events,
     :parser_delimiter_stack, :parser_cmdarg_stack, :parser_block_stack,
     :parser_condition_stack, :parser_scope_stack
@@ -16,10 +16,9 @@ class LexicalContext
   def initialize(record_history: false)
     @record_history = record_history
     @begin_expression = true
-    @condition_do = false
     @condition_line = false
     @ternary_depth = 0
-    @lambda_pending = false
+    @lambda_levels = []
     @alias_context = false
     @argument_label = nil
     @label_pending = false
@@ -27,13 +26,15 @@ class LexicalContext
     @control_depth = 0
     @method_header = false
     @method_body_start = false
-    @command_arguments = false
-    @command_arguments_stack = []
+    @levels = []
+    @level_token = nil
+    @open_commands = 0
+    @condition = false
+    @after_argument_parenthesis = false
     @lex_state = :expr_beg
     @command_start = true
     @delimiter_stack = []
     @cmdarg_stack = []
-    @condition_stack = []
     @token_history = []
     @state_history = []
     @block_stack = []
@@ -77,26 +78,73 @@ class LexicalContext
     @cmdarg_stack.pop
   end
 
-  # Parentheses, braces and blocks start a new level of command arguments.
-  def push_command_arguments
-    @command_arguments_stack << @command_arguments
-    @command_arguments = false
+  # Parentheses, braces, blocks and statements with an `end` each open a level.
+  # A level knows its first token, how many commands without parentheses are
+  # reading their arguments, and whether a `do` ends the condition of a loop.
+  def push_level(token)
+    @levels << [@level_token, @open_commands, @condition].freeze
+    @level_token = token
+    @open_commands = 0
+    @condition = [:keyword_while, :keyword_until, :keyword_for].include?(token) ||
+      @condition && [:keyword_if, :keyword_unless, :keyword_case, :keyword_begin,
+        :keyword_do, :keyword_do_block].include?(token)
   end
 
-  def pop_command_arguments
-    @command_arguments = @command_arguments_stack.pop || false
+  def pop_level
+    @after_argument_parenthesis = @level_token == :tLPAREN_ARG
+    @level_token, @open_commands, @condition = @levels.pop || [nil, 0, false]
   end
 
-  def push_condition(value = true)
-    @condition_stack << value
+  def leave_argument_parenthesis
+    @after_argument_parenthesis = false
   end
 
-  def pop_condition
-    @condition_stack.pop
+  def open_command
+    @open_commands += 1
+  end
+
+  # The braces of `a b (c) { }` belong to `b`. They complete it and, since a
+  # command can only be the last argument, also the arguments of `a`.
+  def close_commands_before_braces
+    @open_commands = [@open_commands - 2, 0].max
+  end
+
+  def close_commands
+    @open_commands = 0
+  end
+
+  def command_arguments?
+    @open_commands.positive?
+  end
+
+  def expect_lambda_body
+    @lambda_levels << @levels.length
+  end
+
+  # The body starts at the level of `->`, not inside the parameters.
+  def lambda_body?
+    @lambda_levels.last == @levels.length
+  end
+
+  def enter_lambda_body
+    @lambda_levels.pop
+  end
+
+  def lambda_parameters?
+    @lambda_levels.any?
+  end
+
+  # A `do`, newline or semicolon ends the condition of a loop.
+  def close_condition
+    @condition = @levels.last.last if [:keyword_while, :keyword_until, :keyword_for].include?(@level_token)
   end
 
   def condition?
-    @condition_stack.any?
+    @condition
+  end
+
+  def condition_stack
+    (@levels.map(&:last) << @condition).select(&:itself)
   end
 
   def push_block(value, delimiter_depth: self.delimiter_depth)
@@ -140,7 +188,7 @@ class LexicalContext
       command_start: @command_start,
       delimiter_depth: delimiter_depth,
       cmdarg_depth: @cmdarg_stack.length,
-      condition_depth: @condition_stack.length,
+      condition_depth: condition_stack.length,
       block_depth: @block_stack.length,
       scope_depth: @scope_stack.length
     }.freeze
@@ -393,8 +441,6 @@ class Lexer
       else
         @class_superclass = false
         return next_token if newline_ignored? || @previous == ";"
-        @context.pop_condition if @context.condition? && @context.condition_do
-        @context.condition_do = false
         ["\n", nil]
       end
     when 39, 34, 96
@@ -598,39 +644,44 @@ class Lexer
   end
 
   def update_block_context(token)
-    # A `do` after the arguments of a command belongs to the command.
-    @context.command_arguments = true if command_argument_start?(token)
+    @context.leave_argument_parenthesis
+    @context.open_command if command_argument_start?(token)
     # Keywords are plain names after `:` and `alias`.
     return if @previous_previous == :tSYMBEG && token != :tSTRING_DBEG || @context.alias_context && !["\n", ";"].include?(token)
 
     case token
     when "(", "[", :tLPAREN, :tLPAREN_ARG, :tLBRACK, :tLBRACE, :tSTRING_DBEG
-      @context.push_command_arguments
+      @context.push_level(token)
     when ")", "]", :tSTRING_DEND
-      @context.pop_command_arguments
+      @context.pop_level
     when "\n", ";", :keyword_then, :keyword_and, :keyword_or, :modifier_if, :modifier_unless,
       :modifier_while, :modifier_until, :modifier_rescue
-      @context.command_arguments = false
+      @context.close_commands
+      @context.close_condition if ["\n", ";"].include?(token)
       if ["\n", ";"].include?(token) && @context.definition_depth == @context.delimiter_depth
         @context.definition_depth = nil
         @context.method_header = false
       end
     when "="
       end_endless_definition if endless_definition?
+    when :keyword_do_cond
+      @context.close_condition
     when :keyword_do, :keyword_do_block
-      @context.push_command_arguments
+      # This `do` belongs to the first command, so it ends all of them.
+      @context.close_commands if token == :keyword_do_block
+      @context.push_level(token)
       @context.push_block(:do_block)
     when :keyword_do_LAMBDA
-      @context.push_command_arguments
+      @context.push_level(token)
       @context.push_block(:lambda)
     when :keyword_if, :keyword_unless, :keyword_case, :keyword_begin,
       :keyword_while, :keyword_until, :keyword_for
-      @context.push_command_arguments
+      @context.push_level(token)
       @context.control_depth += 1
     when :keyword_class, :keyword_module
-      @context.push_command_arguments
+      @context.push_level(token)
     when :keyword_def
-      @context.push_command_arguments
+      @context.push_level(token)
       @context.definition_depth = @context.delimiter_depth
       @context.method_header = true
       @context.push_scope(:method)
@@ -639,17 +690,18 @@ class Lexer
     when :tLSHFT
       @context.singleton_class_depth += 1 if @previous_previous == :keyword_class
     when :tLAMBEG
-      @context.push_command_arguments
+      @context.push_level(token)
       @context.push_block(:lambda)
     when "{", :tLBRACE_ARG
-      @context.push_command_arguments
+      @context.close_commands_before_braces if token == :tLBRACE_ARG
+      @context.push_level(token)
       @context.push_block(:brace_block)
     when "}"
-      @context.pop_command_arguments
+      @context.pop_level
       @context.pop_block if [:brace_block, :lambda].include?(@context.block_stack.last)
       @context.pop_scope if @context.scope_stack.last == :lambda
     when :keyword_end
-      @context.pop_command_arguments
+      @context.pop_level
       if @context.control_depth.positive?
         @context.control_depth -= 1
       elsif @context.singleton_class_depth.positive?
@@ -689,7 +741,8 @@ class Lexer
 
   def end_endless_definition
     @context.definition_depth = nil
-    @context.pop_command_arguments
+    @context.method_header = false
+    @context.pop_level
     @context.pop_scope if @context.scope_stack.last == :method
   end
 
@@ -736,15 +789,15 @@ class Lexer
       advance
       return [:tFID, (word + "=").to_sym]
     end
-    if byte == 61 && @context.alias_context
+    if @context.alias_context && setter_name?
       advance
       return [:tFID, (word + "=").to_sym]
     end
-    if byte == 61 && byte(1) != 61 && @previous == :tSYMBEG
+    if @previous == :tSYMBEG && setter_name?
       advance
       return [:tIDENTIFIER, (word + "=").to_sym]
     end
-    @local_variables[word.to_sym] = true if @context.lambda_pending ||
+    @local_variables[word.to_sym] = true if @context.lambda_parameters? ||
       (byte == 61 && byte(1) != 61 &&
       ![".", :tCOLON2, :tANDDOT].include?(@previous))
     label_position = ["(", "[", :tLPAREN, :tLPAREN_ARG, :tLBRACK, :tLBRACE, ",", "|"].include?(@previous) || command_name?
@@ -757,7 +810,7 @@ class Lexer
     if word == "do" && [".", :tCOLON2, :tANDDOT].include?(@previous)
       return [:tFID, word.to_sym]
     end
-    if word == "do" && @context.lambda_pending
+    if word == "do" && @context.lambda_body?
       return [do_token, word.to_sym]
     end
     token = KEYWORDS[word]
@@ -775,14 +828,15 @@ class Lexer
         "rescue" => :modifier_rescue }.fetch(word, token)
     end
     token ||= word == "do" ? do_token : (word.getbyte(0).between?(65, 90) ? :tCONSTANT : :tIDENTIFIER)
-    if [:keyword_while, :keyword_until, :keyword_for].include?(token)
-      @context.condition_do = true
-      @context.push_condition
-    end
     @context.alias_context = true if token == :keyword_alias && @previous != :tSYMBEG
     [token, token == :keyword__LINE__ ? @line : word.to_sym]
   rescue EncodingError
     fail!("invalid UTF-8 identifier", start)
+  end
+
+  # Whether a symbol includes the next `=`. It does not in `:a=>1` and `:a==b`.
+  def setter_name?
+    byte == 61 && ![62, 126].include?(byte(1)) && (byte(1) != 61 || byte(2) == 62)
   end
 
   def identifier_byte?(value)
@@ -790,19 +844,15 @@ class Lexer
   end
 
   def do_token
-    if @context.condition_do && @context.condition?
-      @context.pop_condition
-      @context.condition_do = false
+    if @context.lambda_body?
+      @context.enter_lambda_body
+      :keyword_do_LAMBDA
+    elsif @context.condition?
       :keyword_do_cond
-    elsif @context.lambda_pending
-      @context.lambda_pending = false
-      :keyword_do_LAMBDA
-    elsif @previous == :tLAMBDA
-      :keyword_do_LAMBDA
-    elsif !@context.command_arguments
-      :keyword_do
-    else
+    elsif @context.command_arguments?
       :keyword_do_block
+    else
+      :keyword_do
     end
   end
 
@@ -1776,7 +1826,7 @@ class Lexer
       else
         OP_TOKENS.fetch(text, :tOP_ASGN)
       end
-      @context.lambda_pending = true if token == :tLAMBDA
+      @context.expect_lambda_body if token == :tLAMBDA
 <% source_text_tokens = runtime.fetch("lexer", {}).fetch("source_text_tokens", []) -%>
 <% if source_text_tokens.empty? -%>
       return [token, nil]
@@ -1789,16 +1839,13 @@ class Lexer
     value = byte.chr
     advance
     if value == "(" || value == "[" || value == "{"
-      brace_block = value == "{" && @previous != "(" &&
-        ([:tIDENTIFIER, :tCONSTANT, :tFID].include?(@previous) ||
-        (@previous == ")" && !@context.method_body_start && !(@previous_previous == :tSTAR && @context.scope_stack.last == :method)) ||
-        [".", :tCOLON2].include?(@previous_previous) ||
-        [:keyword_super, :keyword_yield].include?(@previous) ||
-        [:proc, :lambda].include?(@previous_value) ||
-        [:keyword_BEGIN, :keyword_END].include?(@previous))
-      lambda_block = value == "{" && @context.lambda_pending
-      command_arg = value == "(" && !@context.begin_expression && start.positive? && [9, 32].include?(@source.getbyte(start - 1)) &&
-        [:tIDENTIFIER, :tCONSTANT, :tFID].include?(@previous) &&
+      argument_block = value == "{" && @context.after_argument_parenthesis
+      brace_block = value == "{" && (!@context.begin_expression ||
+        [:keyword_super, :keyword_yield, :keyword_BEGIN, :keyword_END].include?(@previous))
+      lambda_block = value == "{" && @context.lambda_body?
+      command_arg = value == "(" && start.positive? && [9, 32].include?(@source.getbyte(start - 1)) &&
+        (!@context.begin_expression && [:tIDENTIFIER, :tCONSTANT, :tFID].include?(@previous) ||
+          [:keyword_super, :keyword_yield].include?(@previous)) &&
         !@context.method_header
       unless brace_block || lambda_block
         @context.push_delimiter(value)
@@ -1814,10 +1861,11 @@ class Lexer
         return [@context.begin_expression && !method_definition &&
           ![".", :tCOLON2, :tANDDOT, :keyword_super, :keyword_yield, :tLAMBDA, :tAREF, :tASET].include?(@previous) ? :tLPAREN : "(", nil]
       end
-      if value == "{" && @context.lambda_pending
-        @context.lambda_pending = false
+      if lambda_block
+        @context.enter_lambda_body
         return [:tLAMBEG, nil]
       end
+      return [:tLBRACE_ARG, nil] if argument_block
       array_argument = value == "[" && start.positive? && whitespace_byte?(@source.getbyte(start - 1)) && command_name?
       array_argument ||= value == "[" && @previous == ")" &&
         @previous_previous == "(" && @context.scope_stack.last == :method
@@ -1825,8 +1873,11 @@ class Lexer
       return [value == "[" && (@previous != :keyword_super || array_argument) && (@context.begin_expression || array_argument) ? :tLBRACK : (value == "[" ? "[" : (brace_block ? "{" : :tLBRACE)), nil]
     elsif value == ")" || value == "]" || value == "}"
       opener = { ")" => "(", "]" => "[", "}" => "{" }.fetch(value)
-      @context.pop_delimiter(opener)
-      @context.pop_cmdarg
+      # The braces of a block are not delimiters.
+      if value != "}" || @context.level_token == :tLBRACE
+        @context.pop_delimiter(opener)
+        @context.pop_cmdarg
+      end
       end_method_parameters if value == ")"
     elsif value == "-" && @previous == :tSYMBEG
       return [:tUMINUS, :-]

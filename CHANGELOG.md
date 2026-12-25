@@ -6,6 +6,13 @@
 - Generated Ruby frontends no longer record every parser and lexer step, which
   took time and memory. Parsers from `Lrama::Ruby` still record `parse_trace`;
   set `record_trace = false` to turn it off.
+- Fixed code with `{` or `do` that was rejected: braces after an argument in spaced
+  parentheses, as in `a (b) { }`; a `do` block after another, as in
+  `a b do end.c do end`; `do` in parentheses in the condition of a loop; and
+  braces in the default values of lambda parameters.
+- Fixed symbols followed by `=>` without a space, as in `{:a=>1}`.
+- Fixed a leading splat before keywords in an array and before `...`, as in
+  `[*a, b: 1]` and `g(*a, ...)`.
 
 ## [2.1.0]
 
