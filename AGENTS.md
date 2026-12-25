@@ -10,7 +10,7 @@ tree; the generic Ruby parser generator remains under `Lrama::Ruby`.
 The initial backend generates standalone Ruby parsers from Lrama's LALR/IELR
 tables. `Lrama::Ruby.generate` returns source; `Lrama::Ruby.compile` returns a
 parser class loaded in its own Ruby Box. See README for supported grammar features.
-Ruby >= 4.0.0 is required. CI runs Ruby 4.0 and head.
+Ruby >= 4.0.0 is required. CI runs Ruby 4.0, 4.1 and head.
 Generation uses Ruby Box to isolate Ruby-specific extensions to Lrama; start Ruby
 with `RUBY_BOX=1`. A Ruby action scanner handles action tokens. Generated frontend
 code is validated
