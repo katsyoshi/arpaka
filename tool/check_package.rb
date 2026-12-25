@@ -54,6 +54,7 @@ Dir.mktmpdir("arpaka-package-") do |directory|
        lib/arpaka/ruby/source.json lib/arpaka/ruby/profile.rb
        lib/arpaka/ruby/profiles/ruby_3_3.rb
        lib/arpaka/ruby/profiles/ruby_3_4.rb
+       lib/arpaka/ruby/profiles/ruby_4_1.rb
        lib/arpaka/ruby/runtime/lexer.rb.erb
        lib/arpaka/ruby/runtime/structured.rb.erb].each do |file|
       unless files.include?(file) && File.file?(File.join(spec.full_gem_path, file))

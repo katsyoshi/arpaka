@@ -92,7 +92,7 @@ silently accepted.
 ## Scope of v1
 
 v1 targets Ruby 4.0's `parse.y` and provides a generated Ruby frontend with a
-Lexer, Parser, Builder, and independent AST. Ruby 3.3 and 3.4 profiles are
+Lexer, Parser, Builder, and independent AST. Ruby 3.3, 3.4 and 4.1 profiles are
 additional compatibility targets. Broader version support, language-neutral
 semantic actions, and other-language backends can be introduced later without
 making them prerequisites for the v1 frontend.

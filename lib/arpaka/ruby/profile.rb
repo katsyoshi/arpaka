@@ -96,7 +96,9 @@ module Arpaka
       }.freeze
 
       def self.select(grammar)
-        if grammar.rules.any? { |rule| rule.lhs.id.name == "value_expr_command" }
+        if grammar.rules.any? { |rule| rule.lhs.id.name == "f_endless_args" }
+          ruby_4_1
+        elsif grammar.rules.any? { |rule| rule.lhs.id.name == "value_expr_command" }
           CURRENT
         elsif grammar.rules.any? { |rule| rule.lhs.id.name == "top_compstmt" &&
           rule.rhs.any? { |symbol| symbol.id.name == "option_terms" } }
@@ -106,6 +108,57 @@ module Arpaka
           legacy_3_3
         else
           raise ::Arpaka::Error, "Unsupported Ruby parse.y profile"
+        end
+      end
+
+      # Ruby 4.1 keeps most rules of 4.0 under other numbers. Take over the Actions
+      # of the rules with the same shape and add those that changed.
+      def self.ruby_4_1
+        @ruby_4_1 ||= begin
+          changes = load("profiles/ruby_4_1.rb", "ruby-4.1")
+          rules = JSON.parse(File.read(File.join(__dir__, "upstream_rules.json")))
+          shapes = shapes(rules)
+          inherited = rules.filter_map do |rule|
+            action = CURRENT.fetch("compatibility_actions")[[rule.fetch("lhs"), rule.fetch("rhs")]] ||
+              CURRENT.fetch("actions")[rule.fetch("id")]
+            [shapes.fetch(rule.fetch("id")), action] if action
+          end.to_h
+          CURRENT.merge(changes, "actions" => {}.freeze, "compatibility_actions" => {}.freeze,
+            "rules" => inherited.merge(changes.fetch("rules")).freeze).freeze
+        end
+      end
+
+      # Rule ID to a key that does not depend on rule or mid-rule action numbers.
+      # The key of a mid-rule action is the part of its host rule before it.
+      def self.shapes(rules)
+        hosts = {}
+        shapes = rules.to_h do |rule|
+          shape = rule.fetch("rhs").map { |name| midrule?(name) ? "@" : name }
+          rule.fetch("rhs").each_with_index do |name, index|
+            hosts[name] = [rule.fetch("lhs"), shape.take(index), :midrule] if midrule?(name)
+          end
+          [rule.fetch("id"), [rule.fetch("lhs"), shape]]
+        end
+        rules.each { |rule| shapes[rule.fetch("id")] = hosts.fetch(rule.fetch("lhs")) if midrule?(rule.fetch("lhs")) }
+        shapes
+      end
+
+      def self.midrule?(name)
+        name.match?(/\A\$?@\d+\z/)
+      end
+
+      # The Action of each rule ID, or nil for rules without one.
+      def self.actions(profile, inventory)
+        shapes = shapes(inventory) if profile.key?("rules")
+        inventory.to_h do |rule|
+          id = rule.fetch("id")
+          action = if shapes
+            profile.fetch("rules")[shapes.fetch(id)]
+          else
+            profile.fetch("compatibility_actions", {})[[rule.fetch("lhs"), rule.fetch("rhs")]] ||
+              profile.fetch("actions")[id]
+          end
+          [id, action]
         end
       end
 

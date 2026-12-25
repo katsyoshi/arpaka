@@ -22,16 +22,17 @@ module Arpaka::Ruby::Grammar
     vendor = File.expand_path(ruby_source)
     manifest = JSON.parse(File.read(File.join(__dir__, "source.json")))
     raise ::Arpaka::Error, "Unexpected upstream revision" unless manifest.fetch("revision") == REVISION
-    manifest.fetch("files").each do |path, digest|
+    source = preprocess(File.read(File.join(vendor, "parse.y")),
+      File.join(vendor, "defs/id.def"))
+    grammar = parse(source, File.join(vendor, "parse.y"))
+    profile = ::Arpaka::Ruby::Profile.select(grammar)
+    profile.fetch("source_files", manifest.fetch("files")).each do |path, digest|
       actual = Digest::SHA256.file(File.join(vendor, path)).hexdigest
       next if actual == digest
 
       warn "Arpaka: Ruby source differs from the recorded profile: #{path}; " \
         "expected SHA256 #{digest}, got #{actual}."
     end
-    source = preprocess(File.read(File.join(vendor, "parse.y")),
-      File.join(vendor, "defs/id.def"))
-    grammar = parse(source, File.join(vendor, "parse.y"))
     [grammar, inventory(grammar)]
   end
 

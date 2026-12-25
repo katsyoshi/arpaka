@@ -1,0 +1,110 @@
+# frozen_string_literal: true
+
+require "test_helper"
+require_relative "../generated_frontend_helper"
+require_relative "../location_compatibility_helper"
+require_relative "../parameter_compatibility_helper"
+require_relative "../pattern_compatibility_helper"
+require_relative "../rubyvm_compatibility_helper"
+require_relative "../syntax_compatibility_helper"
+
+class Ruby41ProfileTest < Test::Unit::TestCase
+  # Forms whose rules changed in Ruby 4.1. Older versions of Ruby parse them too.
+  CHANGED_SOURCES = [
+    "begin; a; rescue; b; else; c; ensure; d; end",
+    "begin; a; ensure; d; end",
+    "begin; rescue A, B; end",
+    "begin; rescue A, *B; end",
+    "begin; rescue *A; end",
+    "begin; rescue *A, B, *C => e; retry; end",
+    "case x; when a, *b, c; 1; when *d; 2; else; 3; end",
+    "a = *b",
+    "a = 1, *b",
+    "a, b = *c, 1",
+    "return 1, 2",
+    "return foo 1",
+    "loop { break 1, 2 }",
+    "loop { next foo 1 }",
+    "for a, b in c do d end",
+    "class << self; def x = 1; end",
+    "def f(a) = puts a",
+    "def self.f = 1",
+    "-> { _1 }",
+    "->(a) do a end",
+    "foo { |a| a }",
+    "foo(bar 1)",
+    "case x; in 1 | 2 | [3] then a; end"
+  ].freeze
+
+  # Forms that Ruby 4.1 introduced, with a spelling that Ruby 4.0 accepts too.
+  NEW_SOURCES = {
+    "foo(bar 1 do 2 end)" => "foo((bar 1 do 2 end))"
+  }.freeze
+
+  def self.frontend
+    @frontend ||= Arpaka.compile(ruby_source: RUBY_4_1_SOURCE, class_name: "Ruby41Frontend")
+  end
+
+  def frontend
+    self.class.frontend
+  end
+
+  test "every rule with an Action in Ruby 4.0 has one in Ruby 4.1" do
+    grammar, inventory = Arpaka::Ruby::Grammar.load_upstream(RUBY_4_1_SOURCE)
+    profile = Arpaka::Ruby::Profile.select(grammar)
+    assert_equal("ruby-4.1", profile.fetch("name"))
+
+    actions = Arpaka::Ruby::Profile.actions(profile, inventory)
+    missing = inventory.select { |rule| actions.fetch(rule.fetch("id"))&.first.then { |kind| kind.nil? || kind == "unsupported" } }
+    # Assigning to a back reference such as $1 is a syntax error.
+    assert_equal(["backref tOP_ASGN lex_ctxt command_rhs", "backref tOP_ASGN lex_ctxt arg_rhs"],
+      missing.map { |rule| rule.fetch("rhs").join(" ") })
+  end
+
+  test "the vendored source matches the profile" do
+    manifest = JSON.parse(File.read(File.join(RUBY_4_1_SOURCE, "source.json")))
+    profile = Arpaka::Ruby::Profile.ruby_4_1
+    assert_equal(manifest.values_at("revision", "files"), profile.values_at("source_revision", "source_files"))
+
+    original, $stderr = $stderr, StringIO.new
+    generated = Arpaka.generate(ruby_source: RUBY_4_1_SOURCE, class_name: "RecordedFrontend")
+    assert_equal("", $stderr.string)
+    assert_include(generated, "# Ruby source profile: v4_1_0\n")
+  ensure
+    $stderr = original
+  end
+
+  test "Ruby 4.1 agrees with RubyVM" do
+    PatternCompatibility.sources.each do |source|
+      assert_equal(PatternCompatibility.rubyvm(source), PatternCompatibility.arpaka(frontend, source), source)
+    end
+    ParameterCompatibility.sources.each do |source|
+      assert_equal(ParameterCompatibility.rubyvm(source), ParameterCompatibility.arpaka(frontend, source), source)
+    end
+    SyntaxCompatibility.sources.each do |source|
+      assert_equal(SyntaxCompatibility.rubyvm(source), SyntaxCompatibility.arpaka(frontend, source), source)
+    end
+    (RubyVMCompatibility::SOURCES + RubyVMCompatibility::SOURCES_SINCE_3_4 +
+      RubyVMCompatibility::SOURCES_SINCE_4_0 + CHANGED_SOURCES).each do |source|
+      assert_equal(RubyVMCompatibility.rubyvm(source), RubyVMCompatibility.arpaka(frontend, source), source)
+    end
+  end
+
+  test "Ruby 4.1 source ranges agree with RubyVM" do
+    LocationCompatibility::SOURCES.each do |source|
+      assert_equal([], LocationCompatibility.mismatches(frontend, source), source)
+    end
+    LocationCompatibility::LOCATED_SOURCES.each do |source|
+      assert_equal([], LocationCompatibility.unlocated(frontend, source), source)
+    end
+  end
+
+  test "syntax new in Ruby 4.1 has the AST of its older spelling" do
+    NEW_SOURCES.each do |source, older|
+      assert_equal(RubyVMCompatibility.arpaka(frontend, older), RubyVMCompatibility.arpaka(frontend, source), source)
+      next if RUBY_VERSION < "4.1"
+
+      assert_equal(RubyVMCompatibility.rubyvm(source), RubyVMCompatibility.arpaka(frontend, source), source)
+    end
+  end
+end
