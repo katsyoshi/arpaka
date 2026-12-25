@@ -685,7 +685,19 @@ module RubyVMCompatibility
     "x = [<<~A, <<~B, <<~C, 1].z\n  a\nA\n  b\#{1}\nB\n  c\nC\n",
     "f(<<~A, <<~'B', <<-\"C\", <<~D)\n  a\nA\n  b\#{1}\nB\n  c\n  C\n  d\nD\n",
     "f(<<~A, \"x\", <<~B)\n  a\nA\n  b\nB\n",
-    "f(<<~A) + g(<<~B) + h(<<~C)\n  a\nA\n  b\nB\n  c\nC\n"
+    "f(<<~A) + g(<<~B) + h(<<~C)\n  a\nA\n  b\nB\n  c\nC\n",
+    "a (b) { }", "a () { }", "a (b) { |x| x }", "a (b 1) { }", "a.m (b) { |x| x }", "a&.m (b) { }", "A::m (b) { }",
+    "a b (c) { }", "a b (c) do end", "a b b (c) { } do end", "a (b).c { }", "a (b).c do end",
+    "a![b] { }", "a b[0] { }", "a[b] { }", "def f; yield (b).c; end",
+    "a b do end.z do end", "a.m b do end.z do |x| x end", "a b do end.z 1 do end", "a -b do end.z do end",
+    "a b { c 1 do end.d do end }", "a (b do end), 1 do end", "a ->(x) do end do end",
+    "while (a do end) do b end", "until a(b do end) do c end", "for i in [a do end] do b end",
+    "while a { b do end } do c end", "while a do b do end end", "while a; b do end; end",
+    "while (while a do b end) do c do end end", "while -> { a do end } do b end",
+    "->(x, y = {}) { x }", "->(x, y = {}) do x end", "->(x = -> { 1 }) { x }", "->(x = [{}]) do x end",
+    "(def f = a (b).c)",
+    "[*b, k: 1]", "[*b, **c]", "[*b, 1, k: 1]", "def f(...) = g(*a, ...)", "def f(...) = g(1, *a, ...)",
+    "{:a=>1}", "{:a=>1, :b=>[:c]}", "f :a=>1", "{:a= =>1}", "{:a==>1}", ":a==b", ":a=~b", "[:a=, :b]"
   ].freeze
 
   # Ruby 3.3 does not support these.
@@ -699,6 +711,7 @@ module RubyVMCompatibility
 
   # Leading logical operators are new in Ruby 4.0.
   SOURCES_SINCE_4_0 = [
+    "a(def f = b (1).c)",
     "a\n && b",
     "a\n || b",
     "a\n and b",
