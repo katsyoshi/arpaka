@@ -63,7 +63,7 @@ class FrontendGeneratorTest < Test::Unit::TestCase
   end
 
   test "generated frontends load and parse without Ruby warnings" do
-    sources = [{ ruby_source: RUBY_SOURCE }, *%w[ruby_3_3 ruby_3_4 ruby_4_1].map do |name|
+    sources = [{ ruby_source: RUBY_SOURCE }, { ruby_source: RUBY_4_1_SOURCE }, *%w[ruby_3_3 ruby_3_4].map do |name|
       { parse_y: ExternalSources.path(name) || omit("Run rake test:sources") }
     end]
     Dir.mktmpdir do |directory|

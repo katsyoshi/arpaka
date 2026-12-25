@@ -16,7 +16,8 @@ module Arpaka::Ruby
       name = ->(symbol) { symbol.term ? symbol.id.name : @names.fetch(symbol.id.name) }
       profile = ::Arpaka::Ruby::Profile.select(@grammar)
       expected_conflicts = (@grammar.expect || 0) + profile.fetch("additional_expected_conflicts", 0)
-      lines = ["/* Generated from ruby/ruby #{Arpaka::Ruby::Grammar::REVISION}. See Arpaka Action mappings. */",
+      revision = profile.fetch("source_revision", ::Arpaka::Ruby::Grammar::REVISION)
+      lines = ["/* Generated from ruby/ruby #{revision}. See Arpaka Action mappings. */",
         "%no-stdlib", "%expect #{expected_conflicts}"]
       lines << "%define lr.type ielr" if @grammar.ielr_defined?
       @grammar.terms.each do |symbol|
@@ -48,7 +49,7 @@ module Arpaka::Ruby
       end
       { "parse.y" => source, "rules.json" => JSON.pretty_generate(compact) + "\n",
         "runtime" => profile.fetch("runtime", {}),
-        "source_profile" => profile.fetch("source_tag", Arpaka::Ruby::Grammar::REVISION) }
+        "source_profile" => profile.fetch("source_tag", revision) }
     end
   end
 end

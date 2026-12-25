@@ -3,7 +3,13 @@
 # before it and :midrule.
 {"name" => "ruby-4.1",
  "source_revision" => "6ec03fd6c0789be6e4a4eb35ade3c0f471e764de",
- "source_sha256" => "cb43c293ba44b5020a271a96a439678be98080b4f1a14fb99d024fe3e8468a2e",
+ "source_files" => {
+   "parse.y" => "cb43c293ba44b5020a271a96a439678be98080b4f1a14fb99d024fe3e8468a2e",
+   "tool/id2token.rb" => "bf7eef9acc93fe2b5c9207f8c5b4e44670a0ba51ee87f0508d2297a5c71be714",
+   "defs/id.def" => "5640c7987dd04c657471ad5d149abd8b8f5cd05de7a55ee347b006702623fd1d",
+   "COPYING" => "4ebe48076b3ee165fbb9350aa8a9552f8043c8ed8a7edca2089133d33c1ea45f",
+   "BSDL" => "36a9a6e7347214bbba599a412617204e65bff065dcbe5c46f5cb454c80de9eb0"
+ },
  "rules" => {
    ["bodystmt", ["compstmt_stmts", "lex_ctxt", "opt_rescue", "k_else", "@", "compstmt_stmts", "opt_ensure"]] =>
      ["ported", "@builder.body_statement($1, $3, $6, $7)"],

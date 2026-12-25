@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "test_helper"
-require_relative "../../tool/external_sources"
 require_relative "../generated_frontend_helper"
 require_relative "../location_compatibility_helper"
 require_relative "../parameter_compatibility_helper"
@@ -43,17 +42,15 @@ class Ruby41ProfileTest < Test::Unit::TestCase
   }.freeze
 
   def self.frontend
-    @frontend ||= Arpaka.compile(parse_y: ExternalSources.path("ruby_4_1"), class_name: "Ruby41Frontend")
+    @frontend ||= Arpaka.compile(ruby_source: RUBY_4_1_SOURCE, class_name: "Ruby41Frontend")
   end
 
   def frontend
-    omit("Run rake test:sources") unless ExternalSources.path("ruby_4_1")
     self.class.frontend
   end
 
   test "every rule with an Action in Ruby 4.0 has one in Ruby 4.1" do
-    path = ExternalSources.path("ruby_4_1") || omit("Run rake test:sources")
-    grammar, inventory = Arpaka::Ruby::Grammar.load_parse_y(path)
+    grammar, inventory = Arpaka::Ruby::Grammar.load_upstream(RUBY_4_1_SOURCE)
     profile = Arpaka::Ruby::Profile.select(grammar)
     assert_equal("ruby-4.1", profile.fetch("name"))
 
@@ -62,6 +59,19 @@ class Ruby41ProfileTest < Test::Unit::TestCase
     # Assigning to a back reference such as $1 is a syntax error.
     assert_equal(["backref tOP_ASGN lex_ctxt command_rhs", "backref tOP_ASGN lex_ctxt arg_rhs"],
       missing.map { |rule| rule.fetch("rhs").join(" ") })
+  end
+
+  test "the vendored source matches the profile" do
+    manifest = JSON.parse(File.read(File.join(RUBY_4_1_SOURCE, "source.json")))
+    profile = Arpaka::Ruby::Profile.ruby_4_1
+    assert_equal(manifest.values_at("revision", "files"), profile.values_at("source_revision", "source_files"))
+
+    original, $stderr = $stderr, StringIO.new
+    generated = Arpaka.generate(ruby_source: RUBY_4_1_SOURCE, class_name: "RecordedFrontend")
+    assert_equal("", $stderr.string)
+    assert_include(generated, "# Ruby source profile: #{manifest.fetch("revision")}\n")
+  ensure
+    $stderr = original
   end
 
   test "Ruby 4.1 agrees with RubyVM" do

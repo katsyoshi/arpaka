@@ -320,13 +320,14 @@ RUBY_BOX=1 OUTPUT=/path/to/frontend.rb bundle exec rake ruby:generate
 RUBY_BOX=1 bundle exec rake benchmark:parse
 ```
 
-The first `rake test` downloads the Ruby 3.3, 3.4 and 4.1 grammars and three small TRICK
+The first `rake test` downloads the Ruby 3.3 and 3.4 grammars and three small TRICK
 repositories, pinned to fixed revisions, into `tmp/sources`. Later runs use that copy.
 
-Development commands default to the pinned Ruby source fixture in `vendor/ruby`.
+Development commands default to the pinned Ruby 4.0 source fixture in `vendor/ruby`.
+That of Ruby 4.1 is in `vendor/ruby-4.1`.
 In an uninstalled checkout, invoke the CLI with
 `RUBY_BOX=1 bundle exec ruby -Ilib exe/arpaka generate ...`.
-Set `RUBY_SOURCE` to select another source directory. Normal CLI/API usage always
+Set `RUBY_SOURCE` to select another source directory, such as `vendor/ruby-4.1`. Normal CLI/API usage always
 requires an explicit Ruby source tree. `ruby:check` verifies the source profile,
 Action inventory, grammar transformation and generated frontend without editing
 artifacts. `ruby:generate` writes the standalone frontend to `OUTPUT`.

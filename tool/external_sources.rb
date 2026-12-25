@@ -13,9 +13,7 @@ module ExternalSources
     "ruby_3_3" => { variable: "RUBY_3_3_PARSE_Y", revision: "343ea050023cfc0374fdea6fdf625b2f57b716a4",
       sha256: "0347b145280f89b0052aaaa506aa2022c9abdfa2c37677203d53a1a2b3e35861" },
     "ruby_3_4" => { variable: "RUBY_3_4_PARSE_Y", revision: "76cca827ab52ab1d346a728f068d5b8da3e2952b",
-      sha256: "c3b4893af679eaeb5688d615cbfff0459a42077776a49df5d9514187cb56b1ec" },
-    "ruby_4_1" => { variable: "RUBY_4_1_PARSE_Y", revision: "6ec03fd6c0789be6e4a4eb35ade3c0f471e764de",
-      sha256: "cb43c293ba44b5020a271a96a439678be98080b4f1a14fb99d024fe3e8468a2e" }
+      sha256: "c3b4893af679eaeb5688d615cbfff0459a42077776a49df5d9514187cb56b1ec" }
   }.freeze
 
   REPOSITORIES = {
