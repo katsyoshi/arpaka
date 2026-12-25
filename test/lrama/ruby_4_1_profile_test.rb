@@ -69,7 +69,7 @@ class Ruby41ProfileTest < Test::Unit::TestCase
     original, $stderr = $stderr, StringIO.new
     generated = Arpaka.generate(ruby_source: RUBY_4_1_SOURCE, class_name: "RecordedFrontend")
     assert_equal("", $stderr.string)
-    assert_include(generated, "# Ruby source profile: #{manifest.fetch("revision")}\n")
+    assert_include(generated, "# Ruby source profile: v4_1_0\n")
   ensure
     $stderr = original
   end

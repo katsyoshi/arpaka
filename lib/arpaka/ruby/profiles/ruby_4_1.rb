@@ -2,9 +2,10 @@
 # for a mid-rule action. The action itself is keyed by the part of the rule
 # before it and :midrule.
 {"name" => "ruby-4.1",
- "source_revision" => "6ec03fd6c0789be6e4a4eb35ade3c0f471e764de",
+ "source_tag" => "v4_1_0",
+ "source_revision" => "2ed3089e1becee7314cc8c459b86be7c2368aec1",
  "source_files" => {
-   "parse.y" => "cb43c293ba44b5020a271a96a439678be98080b4f1a14fb99d024fe3e8468a2e",
+   "parse.y" => "1b360f9b036703168278ecedbdcb485ebee02da9cec6538c7fdff48407f5415b",
    "tool/id2token.rb" => "bf7eef9acc93fe2b5c9207f8c5b4e44670a0ba51ee87f0508d2297a5c71be714",
    "defs/id.def" => "5640c7987dd04c657471ad5d149abd8b8f5cd05de7a55ee347b006702623fd1d",
    "COPYING" => "4ebe48076b3ee165fbb9350aa8a9552f8043c8ed8a7edca2089133d33c1ea45f",

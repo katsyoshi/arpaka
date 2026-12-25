@@ -38,7 +38,7 @@ without Ruby Box.
 
 Generation always needs Ruby 4.0 or later, but the input can also be the `parse.y`
 of Ruby 3.3, 3.4 or 4.1, passed with `--parse-y`. Those profiles target one revision
-each: v3.3.10 and the 3.4 and 4.1 revisions recorded in `lib/arpaka/ruby/profiles/`.
+each: v3.3.10, v4.1.0 and the 3.4 revision recorded in `lib/arpaka/ruby/profiles/`.
 
 ## Installation
 
