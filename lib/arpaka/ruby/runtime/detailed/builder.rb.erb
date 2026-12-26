@@ -488,7 +488,11 @@ class Builder
   end
 
   def modifier_loop(kind, condition, body)
-    node = AST::Loop.new(kind, condition, body, @begin_bodies.key?(body.first))
+    node = if @begin_bodies.key?(body.first)
+      AST::PostTestLoop.new(kind, condition, body.first.is_a?(Array) ? body.first : body)
+    else
+      loop(kind, condition, body)
+    end
     @modifier_nodes[node] = true
     node
   end

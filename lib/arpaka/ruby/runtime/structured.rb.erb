@@ -55,7 +55,7 @@ module AST
         definitions_in(member, modifier_nodes: modifier_nodes, locations: locations,
           method_kind: method_kind, receiver: receiver)
       end
-    when AST::Loop
+    when AST::Loop, AST::PostTestLoop
       members = if modifier_nodes&.key?(value)
         [value.body, value.condition]
       else

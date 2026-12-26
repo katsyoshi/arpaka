@@ -1,8 +1,10 @@
 ## [Unreleased]
 
-- Added `Loop#begin_modifier`, which is true for `begin; a; end while b` and
-  `begin; a; end until b`. They had the same AST as `while b; begin; a; end; end`,
-  which checks the condition before it first runs the body.
+- **Breaking:** `begin; a; end while b` and `begin; a; end until b` are now
+  `PostTestLoop` nodes instead of `Loop`, with the same `kind`, `condition` and
+  `body`. They run the body once before checking the condition, but had the same
+  AST as `while b; begin; a; end; end`. Other loops are still `Loop`. Code that
+  handles `Loop` must also handle `PostTestLoop`.
 
 ## [2.2.0]
 

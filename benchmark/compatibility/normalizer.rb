@@ -42,7 +42,8 @@ module Compatibility
         "BlockCall" => [:call, :parameters, :body, :style], "BlockParameters" => [:kind, :value],
         "Variable" => [:kind, :name], "Index" => [:receiver, :arguments],
         "Control" => [:kind, :value], "Case" => [:expression, :whens, :else_body],
-        "When" => [:patterns, :body], "Loop" => [:kind, :condition, :body, :begin_modifier],
+        "When" => [:patterns, :body], "Loop" => [:kind, :condition, :body],
+        "PostTestLoop" => [:kind, :condition, :body],
         "Rescue" => [:expression, :fallback], "XStringLiteral" => [:value],
         "FullRescue" => [:body, :clauses, :else_body, :ensure_body],
         "RescueClause" => [:exceptions, :variable, :body],
@@ -229,10 +230,10 @@ module Compatibility
         patterns = values[:patterns].is_a?(Array) ? values[:patterns] : [values[:patterns]]
         when_body = body(values[:body])
         [:when, flatten_splats(patterns.map { |pattern| arpaka(pattern) }), when_body]
-      when "Loop"
+      when "Loop", "PostTestLoop"
         # The trailing boolean of WHILE/UNTIL tells whether the condition is
         # checked before the body first runs.
-        [:loop, symbol(values[:kind]), arpaka(values[:condition]), body(values[:body]), !values[:begin_modifier]]
+        [:loop, symbol(values[:kind]), arpaka(values[:condition]), body(values[:body]), name == "Loop"]
       when "BeginBlock" then [:begin_block, body(values[:body])]
       when "EndBlock" then [:end_block, body(values[:body])]
       when "For"
