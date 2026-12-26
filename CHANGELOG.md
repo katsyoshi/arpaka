@@ -19,6 +19,9 @@
 - Fixed symbols followed by `=>` without a space, as in `{:a=>1}`.
 - Fixed a leading splat before keywords in an array and before `...`, as in
   `[*a, b: 1]` and `g(*a, ...)`.
+- Fixed an empty `else` in `case` being dropped. `Case#else_body` is now `[]` for
+  an empty `else` and `nil` without one, which makes `case/in` raise
+  `NoMatchingPatternError`.
 
 ## [2.1.0]
 

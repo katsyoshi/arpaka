@@ -221,7 +221,10 @@ module Compatibility
         value = [:array, [value]] if ast_name(values[:value]) == "Splat"
         [:control, symbol(values[:kind]), value]
       when "Case"
-        [:case, arpaka(values[:expression]), values[:whens].map { |clause| arpaka(clause) }, body(values[:else_body])]
+        # Without an `else`, `case/in` raises when nothing matches.
+        pattern_match = ast_name(values[:whens].first.patterns.first) == "Pattern"
+        else_body = body(values[:else_body]) unless pattern_match && values[:else_body].nil?
+        [:case, arpaka(values[:expression]), values[:whens].map { |clause| arpaka(clause) }, else_body]
       when "When"
         patterns = values[:patterns].is_a?(Array) ? values[:patterns] : [values[:patterns]]
         when_body = body(values[:body])
@@ -973,7 +976,7 @@ module Compatibility
         pattern, clause_body, current = current.children
         clauses << [:when, [rubyvm_pattern(pattern)], vm_body(clause_body)]
       end
-      [:case, rubyvm(expression), clauses, vm_body(current)]
+      [:case, rubyvm(expression), clauses, current && vm_body(current)]
     end
 
     def rubyvm_for(children)

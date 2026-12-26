@@ -114,7 +114,7 @@ module Arpaka::Ruby::Actions
     523 => ["ported", "($1 + [$3]).freeze"],
     525 => ["ported", "@builder.case_chain(@builder.when_node($2, $4), $5)"],
     526 => ["pass_through", "$1"],
-    527 => ["ported", "[$1].freeze"],
+    527 => ["pass_through", "$1"],
     412 => ["pass_through", "nil"],
     95 => ["ported", "$2"],
     94 => ["ported", "@builder.receiver_call($1, $2, $3, $4)"],

@@ -505,7 +505,7 @@
    496 => ["ported", "($1 + [@builder.splat($4)]).freeze"],
    497 => ["ported", "@builder.case_chain(@builder.when_node($2, $4), $5)"],
    498 => ["pass_through", "$1"],
-   499 => ["ported", "[$1].freeze"],
+   499 => ["pass_through", "$1"],
    500 => ["empty", "nil"],
    501 => ["empty", "nil"],
    502 => ["ported", "@builder.begin_keyword_arguments(true)"],
