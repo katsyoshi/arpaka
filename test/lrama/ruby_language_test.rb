@@ -539,6 +539,19 @@ class ArpakaTest < Test::Unit::TestCase
     assert_equal(AST::Program.new([expected]), parse([:keyword_case, nil], [:keyword_true, nil], [:keyword_when, nil], [:tINTEGER, 1], [:keyword_then, nil], [:tINTEGER, 2], [:keyword_else, nil], [:tINTEGER, 3], [:keyword_end, nil]))
   end
 
+  test "an empty case else differs from no else" do
+    ["when", "in"].each do |keyword|
+      ["#{keyword} 1; 2", "#{keyword} 1; 2; #{keyword} 3; 4"].each do |clauses|
+        without_else = GeneratedRubyFrontend.parse("case value; #{clauses}; end").statements.first
+        with_else = GeneratedRubyFrontend.parse("case value; #{clauses}; else; end").statements.first
+
+        assert_nil(without_else.else_body, clauses)
+        assert_equal([], with_else.else_body, clauses)
+        assert_equal(without_else.whens, with_else.whens, clauses)
+      end
+    end
+  end
+
   test "case keeps multiple when clauses and else body at the same level" do
     first = AST::When.new([literal(1)], [literal(:first)])
     second = AST::When.new([literal(2)], [literal(:second)])

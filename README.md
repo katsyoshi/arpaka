@@ -21,9 +21,9 @@ location and regenerate when updating the grammar or Actions.
 The Ruby frontend is experimental and partial. The gem contains generation
 support, not a bundled `parse.y` or a pre-generated Ruby frontend.
 
-Successful parsing does not guarantee a complete or correct AST. Known losses
-include the trailing comma in `|a,|` and calls chained after a command with a `do`
-block (`foo 1 do end.bar`). Interpolated words in
+Successful parsing does not guarantee a complete or correct AST. Frontends for
+Ruby 4.0 and earlier represent `f(a: 1)` and `f({a: 1})` the same way.
+Interpolated words in
 `%W` and `%I` are represented as interpolated strings and dynamic symbols.
 The AST comparison task below records agreement separately from parse success.
 

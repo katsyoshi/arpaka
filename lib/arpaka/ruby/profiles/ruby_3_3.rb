@@ -500,7 +500,7 @@
   485 => ["ported", "($1 + [@builder.splat($4)]).freeze"],
   486 => ["ported", "@builder.case_chain(@builder.when_node($2, $4), $5)"],
   487 => ["ported", "$1"],
-  488 => ["ported", "[$1].freeze"],
+  488 => ["ported", "$1"],
   489 => ["ported", "nil"],
   490 => ["ported", "nil"],
   491 => ["ported", "@builder.begin_keyword_arguments(true)"],

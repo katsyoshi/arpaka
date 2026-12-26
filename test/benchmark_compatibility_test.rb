@@ -12,6 +12,13 @@ require_relative "rubyvm_reference_helper"
 require_relative "../benchmark/compatibility"
 
 class BenchmarkCompatibilityTest < Test::Unit::TestCase
+  test "normalizer distinguishes an empty case/in else from no else" do
+    trees = ["case x; in 1; 2; end", "case x; in 1; 2; else; end"].map do |source|
+      Compatibility::Normalizer.new.rubyvm(RubyVMReference.parse(source).children.fetch(2))
+    end
+    assert_equal([nil, []], trees.map(&:last))
+  end
+
   def test_source_encoding_comment_applies_to_string_literals
     source = "# encoding: US-ASCII\n[\"abstract_unit\", \"\\xFC\"]"
     normalizer = Compatibility::Normalizer.new

@@ -535,25 +535,18 @@ class Builder
     AST::Case.new(expression, whens.freeze, else_body)
   end
 
-  def case_clauses(value)
-    value.is_a?(Array) ? value : [value]
+  # Splits the list from `case_chain` into its clauses and the `else` body, which
+  # is nil without an `else`.
+  def case_parts(clauses)
+    clauses.last.is_a?(Array) ? [clauses[0...-1], clauses.last] : [clauses, nil]
   end
 
-  def case_parts(value)
-    values = case_clauses(value)
-    if values.all? { |item| item.is_a?(AST::When) }
-      [values, nil]
-    else
-      [values.grep(AST::When), values.reject { |item| item.is_a?(AST::When) }]
-    end
-  end
-
+  # The `else` body stays a list at the end of the clauses. An empty one differs
+  # from no `else`, which makes `case/in` raise NoMatchingPatternError.
   def case_chain(when_node, rest)
-    [when_node] + (rest.nil? ? [] : flatten_case_clauses(rest))
-  end
+    return [when_node] if rest.nil?
 
-  def flatten_case_clauses(value)
-    value.is_a?(Array) ? value.flat_map { |item| flatten_case_clauses(item) } : [value]
+    rest.first.is_a?(AST::When) ? [when_node] + rest : [when_node, rest]
   end
 
   def lambda_parameters(parameters, locals)
