@@ -42,7 +42,7 @@ module Compatibility
         "BlockCall" => [:call, :parameters, :body, :style], "BlockParameters" => [:kind, :value],
         "Variable" => [:kind, :name], "Index" => [:receiver, :arguments],
         "Control" => [:kind, :value], "Case" => [:expression, :whens, :else_body],
-        "When" => [:patterns, :body], "Loop" => [:kind, :condition, :body],
+        "When" => [:patterns, :body], "Loop" => [:kind, :condition, :body, :begin_modifier],
         "Rescue" => [:expression, :fallback], "XStringLiteral" => [:value],
         "FullRescue" => [:body, :clauses, :else_body, :ensure_body],
         "RescueClause" => [:exceptions, :variable, :body],
@@ -230,15 +230,9 @@ module Compatibility
         when_body = body(values[:body])
         [:when, flatten_splats(patterns.map { |pattern| arpaka(pattern) }), when_body]
       when "Loop"
-        # RubyVM stores whether the loop body is evaluated before the first
-        # condition check as a trailing boolean on WHILE/UNTIL. Arpaka's
-        # public Loop node intentionally keeps the structural shape only, so
-        # recover the value from the nested body shape used for begin-style
-        # loops instead of adding a VM-specific field to the AST.
-        begin_style = values[:body].is_a?(Array) && values[:body].length == 1 &&
-          values[:body].first.is_a?(Array)
-        loop_body = begin_style ? values[:body].first : values[:body]
-        [:loop, symbol(values[:kind]), arpaka(values[:condition]), body(loop_body), !begin_style]
+        # The trailing boolean of WHILE/UNTIL tells whether the condition is
+        # checked before the body first runs.
+        [:loop, symbol(values[:kind]), arpaka(values[:condition]), body(values[:body]), !values[:begin_modifier]]
       when "BeginBlock" then [:begin_block, body(values[:body])]
       when "EndBlock" then [:end_block, body(values[:body])]
       when "For"

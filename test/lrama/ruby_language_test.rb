@@ -377,6 +377,21 @@ class ArpakaTest < Test::Unit::TestCase
     assert_equal(AST::Program.new([until_tree]), parse([:keyword_until, nil], [:keyword_false, nil], [:keyword_do_cond, nil], [:tINTEGER, 2], [:keyword_end, nil]))
   end
 
+  test "loops tell whether the body runs before the condition" do
+    [:while, :until].each do |kind|
+      body = [[AST::BareCall.new(:a)]]
+      condition = AST::BareCall.new(:b)
+      after = GeneratedRubyFrontend.parse("begin; a; end #{kind} b").statements.first
+      before = ["#{kind} b; begin; a; end; end", "(begin; a; end) #{kind} b"].map do |source|
+        GeneratedRubyFrontend.parse(source).statements.first
+      end
+
+      assert_equal(AST::Loop.new(kind, condition, body, true), after)
+      assert_equal([AST::Loop.new(kind, condition, body, false)] * 2, before)
+    end
+    assert_true(GeneratedRubyFrontend.parse("begin; end while (begin; end)").statements.first.begin_modifier)
+  end
+
   test "break and next become loop control nodes" do
     assert_equal(AST::Program.new([AST::Control.new(:break, nil)]), parse([:keyword_break, nil]))
     assert_equal(AST::Program.new([AST::Control.new(:next, nil)]), parse([:keyword_next, nil]))

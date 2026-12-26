@@ -14,6 +14,7 @@ class Builder
   def initialize(locations: nil)
     @locations = locations
     @modifier_nodes = {}.compare_by_identity
+    @begin_bodies = {}.compare_by_identity
     @keyword_arguments = []
     @local_scopes = [LocalScope.new({}, nil)]
   end
@@ -430,8 +431,11 @@ class Builder
 
   def begin_body(body)
     nodes = body_nodes(body)
-    return nodes.first if nodes.is_a?(Array) && nodes.length == 1 && nodes.first.is_a?(AST::Undef)
-
+    if nodes.is_a?(Array)
+      # Empty bodies can share one array. Copy it to tell them apart by identity.
+      nodes = nodes.length == 1 && nodes.first.is_a?(AST::Undef) ? nodes.first : nodes.dup.freeze
+    end
+    @begin_bodies[nodes] = true
     nodes
   end
 
@@ -484,7 +488,7 @@ class Builder
   end
 
   def modifier_loop(kind, condition, body)
-    node = loop(kind, condition, body)
+    node = AST::Loop.new(kind, condition, body, @begin_bodies.key?(body.first))
     @modifier_nodes[node] = true
     node
   end
@@ -724,7 +728,11 @@ class Builder
   end
 
   def parentheses(statements, rule_id)
-    return statements.first if statements.length == 1
+    if statements.length == 1
+      # `(begin; a; end) while b` checks the condition first.
+      @begin_bodies.delete(statements.first)
+      return statements.first
+    end
     AST::Sequence.new(statements.freeze)
   end
 

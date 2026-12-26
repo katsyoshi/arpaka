@@ -1,3 +1,9 @@
+## [Unreleased]
+
+- Added `Loop#begin_modifier`, which is true for `begin; a; end while b` and
+  `begin; a; end until b`. They had the same AST as `while b; begin; a; end; end`,
+  which checks the condition before it first runs the body.
+
 ## [2.2.0]
 
 - Added a source profile for the Ruby 4.1 grammar.

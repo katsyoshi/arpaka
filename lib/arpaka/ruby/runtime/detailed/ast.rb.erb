@@ -57,7 +57,12 @@ module AST
   InterpolatedString = Data.define(:parts)
   DynamicSymbol = Data.define(:parts)
   Index = Data.define(:receiver, :arguments)
-  Loop = Data.define(:kind, :condition, :body)
+  # `begin; a; end while b` runs its body before it first checks the condition.
+  Loop = Data.define(:kind, :condition, :body, :begin_modifier) do
+    def initialize(kind:, condition:, body:, begin_modifier: false)
+      super
+    end
+  end
   Control = Data.define(:kind, :value)
   Variable = Data.define(:kind, :name)
   ConstantPath = Data.define(:receiver, :name)
