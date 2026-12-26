@@ -1,4 +1,4 @@
-## [Unreleased]
+## [2.2.0]
 
 - Added a source profile for the Ruby 4.1 grammar.
 - Frontends generated from the Ruby 4.1 grammar represent `f(a: 1)` with
