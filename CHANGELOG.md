@@ -14,6 +14,8 @@
   parentheses, as in `a (b) { }`; a `do` block after another, as in
   `a b do end.c do end`; `do` in parentheses in the condition of a loop; and
   braces in the default values of lambda parameters.
+- Fixed `__END__` on the first line, which raised `NoMethodError`, and code that
+  was dropped after an `__END__` that is not alone on its line.
 - Fixed symbols followed by `=>` without a space, as in `{:a=>1}`.
 - Fixed a leading splat before keywords in an array and before `...`, as in
   `[*a, b: 1]` and `g(*a, ...)`.
