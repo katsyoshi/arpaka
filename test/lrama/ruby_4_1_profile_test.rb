@@ -2,6 +2,7 @@
 
 require "test_helper"
 require_relative "../generated_frontend_helper"
+require_relative "../keyword_argument_compatibility_helper"
 require_relative "../location_compatibility_helper"
 require_relative "../parameter_compatibility_helper"
 require_relative "../pattern_compatibility_helper"
@@ -87,6 +88,20 @@ class Ruby41ProfileTest < Test::Unit::TestCase
     (RubyVMCompatibility::SOURCES + RubyVMCompatibility::SOURCES_SINCE_3_4 +
       RubyVMCompatibility::SOURCES_SINCE_4_0 + CHANGED_SOURCES).each do |source|
       assert_equal(RubyVMCompatibility.rubyvm(source), RubyVMCompatibility.arpaka(frontend, source), source)
+    end
+  end
+
+  test "keyword arguments are distinct from hash literals" do
+    KeywordArgumentCompatibility::SOURCES.each do |source|
+      assert_equal(KeywordArgumentCompatibility.prism(source),
+        KeywordArgumentCompatibility.arpaka(frontend, source), source)
+    end
+  end
+
+  test "older profiles represent keyword arguments as hash literals" do
+    ["f(a: 1)", "f(a: 1,)", "f(1, a: 1,)", "f(a: 1, &b)", "x[a: 1]"].each do |source|
+      kinds = KeywordArgumentCompatibility.arpaka(GeneratedRubyFrontend, source).map(&:first)
+      assert_equal([:HashLiteral], kinds, source)
     end
   end
 

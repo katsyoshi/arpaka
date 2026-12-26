@@ -114,7 +114,7 @@ class Builder
     pairs = []
     flush_pairs = lambda do
       unless pairs.empty?
-        result << AST::HashLiteral.new(pairs.freeze)
+        result << keyword_arguments(pairs)
         pairs = []
       end
     end
@@ -129,6 +129,15 @@ class Builder
     end
     flush_pairs.call
     result.freeze
+  end
+
+  # Pairs without braces in an argument list, as in `f(a: 1)`.
+  def keyword_arguments(pairs)
+<% if runtime["separate_keyword_arguments"] -%>
+    AST::KeywordArguments.new(pairs.freeze)
+<% else -%>
+    hash(pairs)
+<% end -%>
   end
 <% else -%>
   def normalize_call_arguments(arguments)
@@ -482,6 +491,10 @@ class Builder
 
   def control(kind, arguments = nil)
     arguments = arguments.nil? ? [] : arguments.is_a?(Array) ? arguments : [arguments]
+<% if runtime["separate_keyword_arguments"] -%>
+    # `return :a => 1` calls nothing. Its pairs are a hash.
+    arguments = arguments.map { |argument| argument.is_a?(AST::KeywordArguments) ? hash(argument.pairs) : argument }
+<% end -%>
     value = case arguments.length
     when 0 then nil
     when 1 then arguments.first

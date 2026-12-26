@@ -83,6 +83,13 @@ need to match RubyVM::AST exactly. RubyVM::AST provides an Oracle for checking
 whether the frontend preserves relevant syntax and meaning. The comparator
 classifies results as `match`, `accepted_mismatch`, `mismatch`, or `unverified`.
 
+From the Ruby 4.1 profile on, pairs without braces in an argument list, as in
+`f(a: 1)`, `super(a: 1)` or `x[a: 1]`, are `KeywordArguments`, and `f({a: 1})` has
+a `HashLiteral`. Pairs without braces in an array or after `return`, `break` and
+`next` form a hash, so they are a `HashLiteral` too. Profiles up to Ruby 4.0 keep
+`HashLiteral` for all of them, for compatibility. RubyVM::AST has the same node for
+both, so tests check the distinction against Prism.
+
 Some RubyVM metadata is intentionally outside the v1 AST contract. Examples
 include information whose meaning is tied to RubyVM internals or cases where
 the reference AST does not expose enough information to distinguish two

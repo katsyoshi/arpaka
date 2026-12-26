@@ -386,10 +386,11 @@ RUBY_BOX=1 CORPORA='rails=/path/to/rails trick13=/path/to/trick13' \
 
 AST comparison currently covers a basic syntax subset. A file is a match only
 when both entire ASTs can be normalized and agree. Differences are mismatches,
-except that a call's explicit keyword arguments are reported as
-`accepted_mismatch`: Arpaka retains them as `KeywordArguments`, while
-`RubyVM::AbstractSyntaxTree` represents them as `HASH`. This exception applies
-only at a call argument position; Hash literals and `Pair` nodes are compared
+except that keyword arguments are reported as `accepted_mismatch` when the
+frontend comes from the Ruby 4.1 grammar: it represents them as
+`KeywordArguments`, while `RubyVM::AbstractSyntaxTree` represents them as `HASH`.
+This exception applies only in argument lists, including those of `super` and
+indexing; Hash literals and `Pair` nodes are compared
 normally. Unknown or ambiguous nodes make the file unverified, including
 unknown nodes nested inside otherwise supported constructs. Parsing failures
 and per-parser 10-second timeouts are reported separately. A successful parse

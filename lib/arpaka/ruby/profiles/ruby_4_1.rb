@@ -11,7 +11,14 @@
    "COPYING" => "4ebe48076b3ee165fbb9350aa8a9552f8043c8ed8a7edca2089133d33c1ea45f",
    "BSDL" => "36a9a6e7347214bbba599a412617204e65bff065dcbe5c46f5cb454c80de9eb0"
  },
+ "runtime" => {
+   # Older profiles represent `f(a: 1)` like `f({a: 1})`.
+   "separate_keyword_arguments" => true
+ },
  "rules" => {
+   ["opt_call_args", ["args", "','", "assocs", "','"]] =>
+     ["ported", "@builder.append_arguments($1, @builder.keyword_arguments($3))"],
+   ["opt_call_args", ["assocs", "','"]] => ["ported", "[@builder.keyword_arguments($1)].freeze"],
    ["bodystmt", ["compstmt_stmts", "lex_ctxt", "opt_rescue", "k_else", "@", "compstmt_stmts", "opt_ensure"]] =>
      ["ported", "@builder.body_statement($1, $3, $6, $7)"],
    ["bodystmt", ["compstmt_stmts", "lex_ctxt", "opt_rescue", "opt_ensure"]] =>

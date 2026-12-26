@@ -404,12 +404,16 @@ module Compatibility
         return first_mismatch(left[1], right[1], "#{path}[1]")
       end
 
-      if call_node?(left) && call_node?(right)
-        (1..3).each do |index|
-          difference = first_mismatch(left[index], right[index], "#{path}[#{index}]")
+      if (arguments_index = arguments_index(left, right))
+        left.each_index do |index|
+          difference = if index == arguments_index
+            first_argument_mismatch(left[index], right[index], "#{path}[#{index}]")
+          else
+            first_mismatch(left[index], right[index], "#{path}[#{index}]")
+          end
           return difference if difference
         end
-        return first_argument_mismatch(left[4], right[4], "#{path}[4]")
+        return
       end
 
       unless left.is_a?(Array) && right.is_a?(Array) && left.length == right.length
@@ -455,15 +459,16 @@ module Compatibility
         return status == :mismatch ? [:mismatch, nil] : [:accepted_mismatch, path]
       end
 
-      if call_node?(left) && call_node?(right)
-        fixed_statuses = (1..3).map do |index|
-          compare_trees(left[index], right[index], "#{path}[#{index}]").first
+      if (arguments_index = arguments_index(left, right))
+        statuses = left.each_index.map do |index|
+          if index == arguments_index
+            compare_argument_lists(left[index], right[index], "#{path}[#{index}]")
+          else
+            compare_trees(left[index], right[index], "#{path}[#{index}]").first
+          end
         end
-        return [:mismatch, nil] if fixed_statuses.include?(:mismatch)
-
-        arguments_status = compare_argument_lists(left[4], right[4], "#{path}[4]")
-        return [:mismatch, nil] if arguments_status == :mismatch
-        return [:accepted_mismatch, path] if arguments_status == :accepted_mismatch || fixed_statuses.include?(:accepted_mismatch)
+        return [:mismatch, nil] if statuses.include?(:mismatch)
+        return [:accepted_mismatch, path] if statuses.include?(:accepted_mismatch)
         return [:match, nil]
       end
 
@@ -508,6 +513,7 @@ module Compatibility
     end
 
     def compare_argument_lists(left, right, path)
+      return :match if left == right
       return :mismatch unless left.is_a?(Array) && right.is_a?(Array) && left.length == right.length
       statuses = left.each_index.map do |index|
         compare_trees(left[index], right[index], "#{path}[#{index}]", keyword_argument: true).first
@@ -517,8 +523,18 @@ module Compatibility
       :match
     end
 
-    def call_node?(value)
-      value.is_a?(Array) && value.length == 5 && tag?(value.first, :call)
+    # Length of the nodes that hold an argument list, and its position in them.
+    ARGUMENT_LISTS = {
+      "call" => [5, 4], "super" => [2, 1], "block_pass" => [3, 1],
+      "op_assign_index" => [5, 2], "attribute_target" => [4, 3]
+    }.freeze
+
+    def arguments_index(left, right)
+      return unless left.is_a?(Array) && right.is_a?(Array) && !left.empty? && !right.empty?
+      return unless left.first.to_s == right.first.to_s
+
+      length, index = ARGUMENT_LISTS[left.first.to_s]
+      index if left.length == length && right.length == length
     end
 
     def keyword_arguments_as_hash?(left, right)

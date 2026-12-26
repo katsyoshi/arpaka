@@ -1,6 +1,9 @@
 ## [Unreleased]
 
 - Added a source profile for the Ruby 4.1 grammar.
+- Frontends generated from the Ruby 4.1 grammar represent `f(a: 1)` with
+  `KeywordArguments` and `f({a: 1})` with `HashLiteral`. Older profiles keep
+  `HashLiteral` for both.
 - Sped up the lexer of generated frontends. Identifiers, blanks, comments and
   literal bodies are read in runs, and operators are looked up by their first
   byte. ASTs, locations and errors are unchanged.

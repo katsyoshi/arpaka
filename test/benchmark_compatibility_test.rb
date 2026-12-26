@@ -1165,6 +1165,28 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
         [:call, nil, false, [:symbol, [:bytes, "666f6f", "US-ASCII"]], [pair]])
   end
 
+  def test_accepts_keyword_arguments_only_in_argument_lists
+    runner = compatibility_runner
+    pair = [:pair, [:symbol, [:bytes, "6e616d65", "US-ASCII"]], [:integer, 1]]
+    receiver = [:local_read, [:symbol, [:bytes, "61", "US-ASCII"]]]
+    name = [:symbol, [:bytes, "66", "US-ASCII"]]
+    holders = [
+      ->(hash) { [:call, receiver, false, name, [hash]] },
+      ->(hash) { [:super, [hash]] },
+      ->(hash) { [:super, [[:block_pass, [hash], receiver]]] },
+      ->(hash) { [:op_assign_index, receiver, [hash], name, [:integer, 1]] },
+      ->(hash) { [:attribute_target, receiver, name, [hash]] }
+    ]
+
+    holders.each do |holder|
+      trees = [holder.call([:hash, [pair]]), holder.call([:keyword_arguments, [pair]])]
+      assert_equal [:accepted_mismatch, "$"], runner.__send__(:compare_trees, *trees)
+      assert_nil runner.__send__(:first_mismatch, *trees)
+    end
+    assert_equal [:mismatch, nil],
+      runner.__send__(:compare_trees, [:array, [[:hash, [pair]]]], [:array, [[:keyword_arguments, [pair]]]])
+  end
+
   def test_accepts_rubyvm_terminal_nil_body_variant
     runner = compatibility_runner
 
