@@ -1670,11 +1670,11 @@ class Lexer
     value && (value == 95 || value.between?(65, 90) || value.between?(97, 122) || value >= 128)
   end
 
+  # `__END__` must be alone on its line, without blanks around it.
   def end_data_marker?(start)
-    line_start = @source.rindex("\n".b, start - 1)
-    line_start = line_start ? line_start + 1 : 0
-    prefix = @source.byteslice(line_start, start - line_start)
-    prefix.bytes.all? { |value| [9, 13, 32].include?(value) }
+    return false unless start.zero? || @source.getbyte(start - 1) == 10
+
+    byte.nil? || byte == 10 || (byte == 13 && byte(1) == 10)
   end
 
   def heredoc_or_operator(start)
