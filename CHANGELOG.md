@@ -1,4 +1,4 @@
-## [Unreleased]
+## [2.2.0]
 
 - **Breaking:** `&nil` in parameters, as in `def m(&nil)`, is now a `Parameter` with
   `kind: :block_disabled` and no name. It was a block parameter named `nil`.
@@ -7,9 +7,6 @@
   `body`. They run the body once before checking the condition, but had the same
   AST as `while b; begin; a; end; end`. Other loops are still `Loop`. Code that
   handles `Loop` must also handle `PostTestLoop`.
-
-## [2.2.0]
-
 - Added a source profile for the Ruby 4.1 grammar.
 - Frontends generated from the Ruby 4.1 grammar represent `f(a: 1)` with
   `KeywordArguments` and `f({a: 1})` with `HashLiteral`. Older profiles keep
