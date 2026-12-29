@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Breaking:** `&nil` in parameters, as in `def m(&nil)`, is now a `Parameter` with
+  `kind: :block_disabled` and no name. It was a block parameter named `nil`.
 - **Breaking:** `begin; a; end while b` and `begin; a; end until b` are now
   `PostTestLoop` nodes instead of `Loop`, with the same `kind`, `condition` and
   `body`. They run the body once before checking the condition, but had the same

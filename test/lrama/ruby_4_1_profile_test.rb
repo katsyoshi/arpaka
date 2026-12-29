@@ -39,8 +39,36 @@ class Ruby41ProfileTest < Test::Unit::TestCase
 
   # Forms that Ruby 4.1 introduced, with a spelling that Ruby 4.0 accepts too.
   NEW_SOURCES = {
-    "foo(bar 1 do 2 end)" => "foo((bar 1 do 2 end))"
+    "foo(bar 1 do 2 end)" => "foo((bar 1 do 2 end))",
+    "def m(a, b,); end" => "def m(a, b); end",
+    "def m(a,\n  b,\n) = a" => "def m(a,\n  b\n) = a",
+    "def m(a = 1,); end" => "def m(a = 1); end",
+    "def m(*a,); end" => "def m(*a); end",
+    "def m(a:, b: 1,); end" => "def m(a:, b: 1); end",
+    "def m(**a,); end" => "def m(**a); end",
+    "def m(**nil,); end" => "def m(**nil); end",
+    "def self.m(a,); end" => "def self.m(a); end"
   }.freeze
+
+  # Forms that Ruby 4.1 introduced, without an older spelling.
+  NO_BLOCK_SOURCES = [
+    "def m(&nil); end",
+    "def m(a, b = 1, *c, d:, **e, &nil); end",
+    "def m(**nil, &nil) = 1",
+    "f { |&nil| }",
+    "f { |a, &nil| a }",
+    "->(a, &nil) { a }"
+  ].freeze
+
+  # A trailing comma is only allowed after some parameters of a method in parentheses.
+  INVALID_SOURCES = [
+    "def m(,); end",
+    "def m(&a,); end",
+    "def m(&nil,); end",
+    "def m(...,); end",
+    "def m a,\nend",
+    "->(a,) {}"
+  ].freeze
 
   def self.frontend
     @frontend ||= Arpaka.compile(ruby_source: RUBY_4_1_SOURCE, class_name: "Ruby41Frontend")
@@ -120,6 +148,26 @@ class Ruby41ProfileTest < Test::Unit::TestCase
       next if RUBY_VERSION < "4.1"
 
       assert_equal(RubyVMCompatibility.rubyvm(source), RubyVMCompatibility.arpaka(frontend, source), source)
+    end
+  end
+
+  test "&nil declares that a method or block accepts no block" do
+    parameters = frontend.parse("def m(a, &nil); end").statements.first.arguments
+    assert_equal([:a, frontend::AST::Parameter.new(:block_disabled, nil, nil)], parameters)
+
+    NO_BLOCK_SOURCES.each do |source|
+      actual = RubyVMCompatibility.arpaka(frontend, source)
+      assert_include(actual.inspect, "[:block, false]", source)
+      next if RUBY_VERSION < "4.1"
+
+      assert_equal(RubyVMCompatibility.rubyvm(source), actual, source)
+    end
+  end
+
+  test "misplaced trailing commas in parameters are rejected" do
+    INVALID_SOURCES.each do |source|
+      assert_raise(frontend::ParseError, source) { frontend.parse(source) }
+      assert_raise(SyntaxError, source) { RubyVMReference.parse(source) }
     end
   end
 end

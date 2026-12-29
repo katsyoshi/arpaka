@@ -630,6 +630,7 @@ module Compatibility
       keywords = []
       rest = nil
       block = nil
+      block_disabled = false
       keyword_rest = nil
       keyword_rest_present = false
       keyword_rest_disabled = false
@@ -644,6 +645,7 @@ module Compatibility
             optional_seen = true
           when :rest then rest = parameter.name.nil? ? :* : parameter.name
           when :block then block = parameter.name || :&
+          when :block_disabled then block_disabled = true
           when :keyword_required then keywords << [:required_keyword, symbol(parameter.name)]
           when :keyword_optional
             keywords << [:local_write, symbol(parameter.name), arpaka(parameter.value)]
@@ -679,6 +681,7 @@ module Compatibility
         result << [:keyword_rest, [:implicit_keyword_rest]]
       end
       result << [:block, symbol(block || :&)] if block || forwarding
+      result << [:block, false] if block_disabled
       result
     end
 
@@ -812,6 +815,7 @@ module Compatibility
           result << [:keyword_rest, [:implicit_keyword_rest]]
         end
         result << [:block, symbol(blocks.first.name || :&)] unless blocks.empty?
+        result << [:block, false] if parameters.any? { |parameter| ast_name(parameter) == "Parameter" && parameter.kind == :block_disabled }
         result
       when :destructured
         targets, rest, post = arpaka_destructured_targets(value)
