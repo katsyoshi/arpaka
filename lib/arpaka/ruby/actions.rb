@@ -677,7 +677,7 @@ module Arpaka::Ruby::Actions
     806 => ["ported", "@builder.parameter(:rest, $2)"],
     807 => ["ported", "@builder.parameter(:rest, nil)"],
     810 => ["ported", "@builder.parameter(:block, $2)"],
-    811 => ["ported", "@builder.parameter(:block, :nil)"],
+    811 => ["ported", "@builder.parameter(:block_disabled, nil)"],
     812 => ["ported", "@builder.parameter(:block, nil)"]
   }.freeze
 end
