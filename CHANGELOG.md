@@ -1,13 +1,10 @@
-## [Unreleased]
+## [2.2.0]
 
 - **Breaking:** `begin; a; end while b` and `begin; a; end until b` are now
   `PostTestLoop` nodes instead of `Loop`, with the same `kind`, `condition` and
   `body`. They run the body once before checking the condition, but had the same
   AST as `while b; begin; a; end; end`. Other loops are still `Loop`. Code that
   handles `Loop` must also handle `PostTestLoop`.
-
-## [2.2.0]
-
 - Added a source profile for the Ruby 4.1 grammar.
 - Frontends generated from the Ruby 4.1 grammar represent `f(a: 1)` with
   `KeywordArguments` and `f({a: 1})` with `HashLiteral`. Older profiles keep
