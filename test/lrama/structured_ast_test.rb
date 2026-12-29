@@ -147,13 +147,14 @@ class StructuredAstTest < Test::Unit::TestCase
     tree = Frontend.parse(<<~RUBY)
       (def while_body; end) while (def while_condition; end)
       (def until_body; end) until (def until_condition; end)
+      begin; def begin_body; end; end while (def begin_condition; end)
       while (def regular_condition; end)
         (def regular_body; end)
       end
     RUBY
 
     assert_equal([:while_body, :while_condition, :until_body, :until_condition,
-      :regular_condition, :regular_body], tree.children.map(&:name))
+      :begin_body, :begin_condition, :regular_condition, :regular_body], tree.children.map(&:name))
   end
 
   test "projects declarations in headers before their enclosing definitions" do
