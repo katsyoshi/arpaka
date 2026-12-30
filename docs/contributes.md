@@ -33,7 +33,7 @@ option.
 
 ## Weekly compatibility inspection
 
-The weekly inspection is intended for larger real-world inputs, especially the
+The daily inspection is intended for larger real-world inputs, especially the
 Rails repository and the TRICK programs. It is a diagnostic and compatibility
 inspection, not a replacement for pull request CI.
 
