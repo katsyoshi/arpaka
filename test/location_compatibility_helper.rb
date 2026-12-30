@@ -19,7 +19,10 @@ module LocationCompatibility
     "\"é\#{\"in\#{ner}\"}\" + `ls \#{d}` + /r\#{e}/.x\n",
     "値 = []\n値 [0]\n",
     "a while b\na rescue b\nbegin; a; end while b\ndef q; return a, b; end\nx&.y\n",
-    "class A < B; def x; end; end\nmodule C::D; end\nclass << self; a; end\n"
+    "class A < B; def x; end; end\nmodule C::D; end\nclass << self; a; end\n",
+    "x.<< :a\nf(b)[]\ny = :case\nalias :a :b if c\nundef a=, []\n",
+    "\"mod\"::A\ndef (a).b(c) [c] end\n%r+\\++\n%\\a\\\n",
+    "f(<<\"\", 1)\na\n\ndef m; yield[1]; yield - 1; end\n"
   ].freeze
 
   PARAMETERS = ["a", "*r", "*", "a, *r, y, z", "*, z", "a, o = 1", "a, o = 1, *r, z, k:, l: 1, **m, &b",
@@ -35,7 +38,8 @@ module LocationCompatibility
     "case x\nin [a, *b, c] then 1\nin {k:, l: 1, **m} if a then 2\nin A(b) | nil => z\nin ^y\nin [*, 1, *]\nend",
     "x in {a:}", "x => [a, *]", "p(*a, **b, &c)", "p(a:, b: 1, \"c\": 2, f => 1)", "[*a, 1, **b]",
     "class A::B < C; end", "def self.c=(v); end", "A::B::C", "a&.b(1) { }", "a[1, 2] ||= 3", "a = 1, *b",
-    "@a, @@b, $c, D, E::F, g.h = 1", "a ? b : c", "(..1)", "/(?<z>a)/ =~ b; z", "a b c, d: 1 do |e| end"
+    "@a, @@b, $c, D, E::F, g.h = 1", "a ? b : c", "(..1)", "/(?<z>a)/ =~ b; z", "a b c, d: 1 do |e| end",
+    "+2.abs; -3.a; [+1, +2r, -1i]; +2 ** 3"
   ]).freeze
 
   # RubyVM has no node for these, or gives it another meaning.

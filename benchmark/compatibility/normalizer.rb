@@ -189,6 +189,7 @@ module Compatibility
             [[:text, text(v)]]
           else
             value = arpaka(v)
+            value = [:literal, nil] if value == [:sequence, []]
             value.first == :string ? [[:text, value[1]]] : [[:interpolation, value]]
           end
         end)]
@@ -219,7 +220,7 @@ module Compatibility
       when "Index" then [:call, arpaka(values[:receiver]), false, symbol(:[]), arpaka_arguments(values[:arguments])]
       when "Control"
         value = arpaka(values[:value])
-        value = [:array, [value]] if ast_name(values[:value]) == "Splat"
+        value = [:array, flatten_splats([value])] if ast_name(values[:value]) == "Splat"
         [:control, symbol(values[:kind]), value]
       when "Case"
         # Without an `else`, `case/in` raises when nothing matches.
@@ -237,7 +238,10 @@ module Compatibility
       when "BeginBlock" then [:begin_block, body(values[:body])]
       when "EndBlock" then [:end_block, body(values[:body])]
       when "For"
-        [:for, arpaka_target(values[:variable]), arpaka(values[:enumerable]), body(values[:body])]
+        target = arpaka_target(values[:variable])
+        # RubyVM does not distinguish `for @a in b` from `for @a, in b`.
+        target = [:multiple_target, [target]] unless [:local_target, :multiple_target].include?(target.first)
+        [:for, target, arpaka(values[:enumerable]), body(values[:body])]
       when "Rescue"
         [:rescue, body(values[:expression]), [[:rescue_clause, [], nil, body(values[:fallback])]], []]
       when "XStringLiteral"
@@ -309,7 +313,12 @@ module Compatibility
           [:ensure, [rescue_body], body(values[:ensure_body])]
         end
       when "RescueClause"
-        [:rescue_clause, values[:exceptions].map { |exception| arpaka(exception) },
+        exceptions = values[:exceptions]
+        if exceptions.length == 1 && ast_name(exceptions.first) == "ArrayLiteral" &&
+            exceptions.first.elements.any? { |element| ast_name(element) == "Splat" }
+          exceptions = exceptions.first.elements
+        end
+        [:rescue_clause, flatten_splats(exceptions.map { |exception| arpaka(exception) }),
           values[:variable].nil? ? nil : arpaka_target(values[:variable]), body(values[:body])]
       when "ClassDef"
         [:class, arpaka_declaration_name(values[:name]), arpaka(values[:superclass]), body(values[:body])]
@@ -1180,7 +1189,7 @@ module Compatibility
       while clause.is_a?(RubyVM::AbstractSyntaxTree::Node) && clause.type == :RESBODY
         validate_arity!(clause)
         exceptions, target, clause_body, clause = clause.children
-        clauses << [:rescue_clause, list_items(exceptions), rubyvm_target(target), vm_body(clause_body)]
+        clauses << [:rescue_clause, args(exceptions), rubyvm_target(target), vm_body(clause_body)]
       end
       [:rescue, vm_body(body), clauses, vm_body(else_body)]
     end
@@ -1265,9 +1274,10 @@ module Compatibility
       return unless left.is_a?(Array) && right.is_a?(Array)
       return unless left.length == 3 && right.length == 3
       return unless left.first == :bytes && right.first == :bytes
-      return unless left.last == right.last
+      encodings = [left, right].reject { |_, bytes| [bytes].pack("H*").ascii_only? }.map(&:last).uniq
+      return if encodings.length > 1
 
-      [:bytes, left[1].to_s + right[1].to_s, left.last]
+      [:bytes, left[1] + right[1], encodings.first || left.last]
     end
 
     def backref_number(name)
@@ -1314,10 +1324,15 @@ module Compatibility
 
     # `-1` is one literal in RubyVM and a unary minus in Arpaka.
     def signed_number(operator, number)
-      return unless [:+, :-].include?(operator) && [:integer, :float].include?(number.first)
-
+      return unless [:+, :-].include?(operator) && [:integer, :float, :rational, :complex].include?(number.first)
       return number if operator == :+
-      number.first == :integer ? [:integer, -number.last] : [:float, [-[number.last].pack("H*").unpack1("G")].pack("G").unpack1("H*")]
+
+      case number.first
+      when :integer then [:integer, -number.last]
+      when :float then [:float, [-[number.last].pack("H*").unpack1("G")].pack("G").unpack1("H*")]
+      when :rational then [:rational, -number[1], number[2]]
+      when :complex then [:complex, *number.drop(1).map { |component| signed_number(operator, component) }]
+      end
     end
 
     def range_endpoint(value)
@@ -1412,12 +1427,7 @@ module Compatibility
     end
 
     def complex(value)
-      [:complex, complex_component(value.real), complex_component(value.imag)]
-    end
-
-    def complex_component(value)
-      return [:integer, value.to_i] if value.is_a?(Float) && value.finite? && value == value.to_i
-      atom(value, :rubyvm)
+      [:complex, atom(value.real, :rubyvm), atom(value.imag, :rubyvm)]
     end
 
     def rational(value)

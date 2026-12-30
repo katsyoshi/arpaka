@@ -1,3 +1,32 @@
+## [2.2.1]
+
+- Fixed valid code that was rejected:
+  - `[]` after a call, as in `f(x)[]`;
+  - keywords and operators as symbols before a newline or a keyword, as in
+    `f to: :case`, and symbols after an operator method, as in `a&.<< :b`;
+  - modifiers after `alias :a :b`, and `undef` of setters and operators;
+  - an array right after the parameters of an operator method, as in
+    `def []=(k, v) [k, v] end`, and `def (a).b(*) -1 end`;
+  - `def nil.a`, `"a"::B`, `:$1` and `{a!: 1}`;
+  - the literals `0d10`, `0b1r`, `42ri`, `<<""` and `%\a\`;
+  - `+1` in patterns;
+  - heredocs in sources whose encoding is not UTF-8 or US-ASCII.
+- Fixed wrong ASTs:
+  - `+2.abs` calls `abs` on `+2`, as `-2.abs` does on `-2`;
+  - `((a, b)) = c` and `a, *b, (c, d) = e` keep the nested targets;
+  - `yield[1]`, `yield::A`, `yield - 1` and other operators after `yield` do not
+    start an argument, and neither does `super::A`;
+  - `__LINE__` in a heredoc is the line of the source, not of the heredoc;
+  - `%r+\++` keeps the backslash of an escaped delimiter with a meaning in regexps;
+  - the value of `3i` is `Complex(0, 3)`, not `Complex(0, 3.0)`;
+  - `/a/se` uses the last encoding option;
+  - strings and symbols in binary sources, escapes such as `"\xff"` in other
+    encodings, and non-ASCII instance, class and global variables have the encoding
+    that Ruby gives them.
+- Fixed invalid numbers such as `1__0` and `1_` being accepted. Literals that mix
+  incompatible encodings now raise `LexerError` instead of
+  `Encoding::CompatibilityError`.
+
 ## [2.2.0]
 
 - **Breaking:** `&nil` in parameters, as in `def m(&nil)`, is now a `Parameter` with

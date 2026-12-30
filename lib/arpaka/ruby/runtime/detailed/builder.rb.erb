@@ -81,7 +81,9 @@ class Builder
   def declare_named_captures(regexp)
     return unless regexp.value.is_a?(String)
 
-    names = Regexp.new(regexp.value, regexp.options).names
+    # The options also record the encoding, which the pattern need not have.
+    options = regexp.options & (Regexp::IGNORECASE | Regexp::EXTENDED | Regexp::MULTILINE)
+    names = Regexp.new(regexp.value, options).names
     names.grep(/\A[[:lower:]_][[:word:]]*\z/).each { |name| declare_local(name.to_sym) }
   end
 
@@ -719,6 +721,18 @@ class Builder
 
   def unary(operator, operand)
     AST::Unary.new(operator, operand)
+  end
+
+  # The sign of a numeric literal is nil for a minus.
+  def signed_number(sign, value)
+    unary(sign || :-, value)
+  end
+
+  # `-2 ** 2` negates the power, but `+2 ** 2` raises the literal.
+  def signed_power(sign, base, exponent)
+    return binary(:"**", signed_number(sign, base), exponent) if sign
+
+    unary(:-, binary(:"**", base, exponent))
   end
 
   def if_node(condition, then_body, else_body)
