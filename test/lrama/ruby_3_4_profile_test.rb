@@ -63,6 +63,19 @@ class Ruby34ProfileTest < Test::Unit::TestCase
     end
   end
 
+  test "Ruby 3.4 rejects invalid parameter names" do
+    parse_y = ExternalSources.path("ruby_3_4") || omit("Run rake test:sources")
+
+    frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby34NameFrontend")
+    ["_1 = 1", "->(_1) {}", "proc { |a, (b, a)| }", "->(a; a) {}", "def f(a, *a); end", "->(x = _1) {}"].each do |source|
+      assert_raise(frontend::ParseError, source) { frontend.parse(source) }
+    end
+    ["_10 = 1", "proc { |_a, (_a, b), c = 1; _a| }", "def f(_, _, a = 1, b: 2, **c, &d); end"].each do |source|
+      assert_nothing_raised(source) { frontend.parse(source) }
+    end
+    assert_raise(frontend::ParseError) { frontend.parse("->(x = it) { x }") }
+  end
+
   test "Ruby 3.4 syntax agrees with RubyVM" do
     parse_y = ExternalSources.path("ruby_3_4") || omit("Run rake test:sources")
 

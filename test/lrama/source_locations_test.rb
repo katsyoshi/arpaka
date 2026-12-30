@@ -65,6 +65,20 @@ class SourceLocationsTest < Test::Unit::TestCase
     end
   end
 
+  test "reports an invalid name where it is written" do
+    { "x\nproc { _1 = 3 }" => "_1", "x\nproc { |a, (b, _1)| }" => "_1", "x\n->(a; _1) { }" => "_1", "x\ndef f(y, *_1); end" => "_1",
+      "x\nproc { |a, (b, a)| }" => "a)", "x\n->(b; b) { }" => "b)", "x\ndef f(a, &a); end" => "a)",
+      "x\nproc { |a = _1| }" => "_1" }.each do |source, name|
+      error = assert_raise(GeneratedRubyFrontend::ParseError, source) do
+        GeneratedRubyFrontend.parse_with_locations(source, filename: "broken.rb")
+      end
+      offset = source.index(name)
+      length = name.delete(")").length
+      assert_equal([offset, offset + length, 2], [error.location.start_offset, error.location.end_offset, error.location.start_line], source)
+      assert_match(/\Abroken\.rb:2:#{offset - 2}: /, error.message, source)
+    end
+  end
+
   test "reports an unexpected heredoc at its header" do
     error = assert_raise(GeneratedRubyFrontend::ParseError) do
       GeneratedRubyFrontend.parse_with_locations("def f(<<~E)\nx\nE\nend")

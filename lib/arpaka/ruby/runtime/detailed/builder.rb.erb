@@ -10,13 +10,15 @@ class Builder
       super
     end
   end
-  private_constant :BlockBody, :LocalScope
+  NUMBERED_PARAMETERS = (1..9).map { |number| :"_#{number}" }.freeze
+  private_constant :BlockBody, :LocalScope, :NUMBERED_PARAMETERS
 
-  # Code that the grammar accepts but Ruby rejects, such as `->() { it }`.
+  # Code that the grammar accepts but Ruby rejects, such as `->() { it }`. The node
+  # is nil if the error is in the last symbol of the rule that is being reduced.
   class InvalidSyntax < StandardError
     attr_reader :token, :state, :node
 
-    def initialize(message, node)
+    def initialize(message, node = nil)
       @token = :tIDENTIFIER
       @node = node
       super(message)
@@ -84,7 +86,7 @@ class Builder
     # The options also record the encoding, which the pattern need not have.
     options = regexp.options & (Regexp::IGNORECASE | Regexp::EXTENDED | Regexp::MULTILINE)
     names = Regexp.new(regexp.value, options).names
-    names.grep(/\A[[:lower:]_][[:word:]]*\z/).each { |name| declare_local(name.to_sym) }
+    names.grep(/\A[[:lower:]_][[:word:]]*\z/).each { |name| declare_local(name.to_sym, regexp) }
   end
 
   def operator(value)
@@ -182,7 +184,7 @@ class Builder
 
   # `parameters` is nil for a block without a parameter list, unlike `{ || }`.
   def block_body(parameters, body, style = nil)
-    implicit_names = implicit_parameter_names(body, explicit: !parameters.nil?)
+    implicit_names = implicit_parameter_names(parameters, body)
     end_scope
     parameters ||= if implicit_names.empty?
       begin_block_parameters(nil)
@@ -194,8 +196,6 @@ class Builder
 
   def begin_block_parameters(value, locals = nil)
     local_names = Array(locals).compact
-    parameter_names = (block_parameter_names(value) + block_parameter_names(local_names)).uniq
-    parameter_names.each { |name| declare_local(name) }
     case value
     when nil
       parameters = AST::BlockParameters.new(:none, nil)
@@ -225,7 +225,6 @@ class Builder
         names.first.first.is_a?(AST::BlockParameters)
       names = names.first
     end
-    block_parameter_names(names).each { |name| declare_local(name) }
     AST::BlockParameters.new(:destructured, Array(names).freeze)
   end
 
@@ -242,31 +241,12 @@ class Builder
     values.freeze
   end
 
-  def block_parameter_names(parameters)
-    parameters = [parameters] unless parameters.is_a?(Array)
-    parameters.flat_map do |parameter|
-      case parameter
-      when Symbol then [parameter]
-      when Array then block_parameter_names(parameter)
-      when AST::BlockParameters
-        case parameter.kind
-        when :destructured then block_parameter_names(parameter.value)
-        when :rest then [parameter.value].compact
-        when :post then block_parameter_names(parameter.value)
-        else []
-        end
-      when AST::Parameter
-        parameter.name ? [parameter.name] : []
-      else []
-      end
-    end
-  end
-
   # The implicit parameters of a block or lambda whose scope is still open.
-  # Raises an error for reads that Ruby does not allow there.
-  def implicit_parameter_names(body, explicit:)
-    reads = implicit_parameter_reads(body)
-    reject_implicit_parameter(reads.first, "with an explicit parameter list") if explicit && reads.any?
+  # Raises an error for reads that Ruby does not allow there. `parameters` is nil
+  # without a parameter list, whose default values belong to the block too.
+  def implicit_parameter_names(parameters, body)
+    reads = implicit_parameter_reads([parameters, body])
+    reject_implicit_parameter(reads.first, "with an explicit parameter list") if parameters && reads.any?
 
     it_reads, numbered = reads.partition { |read| read.name == :it }
     if it_reads.any? && numbered.any?
@@ -307,7 +287,7 @@ class Builder
 
         type = current.class.name.split("::").last
         if type == "BareCall"
-          reads << current if implicit_it && current.name == :it || current.name.to_s.match?(/\A_[1-9]\z/)
+          reads << current if implicit_it && current.name == :it || NUMBERED_PARAMETERS.include?(current.name)
         elsif type == "BlockCall"
           visit.call(current.call)
         elsif !["Def", "SingletonMethodDef", "Lambda", "ClassDef", "ModuleDef", "SingletonClassDef"].include?(type)
@@ -360,7 +340,8 @@ class Builder
   end
 
   def parameter(kind, name, value = nil)
-    declare_local(name) if name.is_a?(Symbol)
+    # The name of a parameter with a default value was declared before the value.
+    declare_parameter(name) unless [:optional, :keyword_optional].include?(kind)
     AST::Parameter.new(kind, name, value)
   end
 
@@ -603,7 +584,6 @@ class Builder
 
   # Parameters in parentheses. An empty list is `[]`, and nil without parentheses.
   def lambda_parameters(parameters, locals)
-    Array(locals).each { |name| declare_local(name) }
     names = Array(locals).freeze
     return parameters || [].freeze if names.empty?
 
@@ -611,7 +591,7 @@ class Builder
   end
 
   def lambda_node(arguments, body)
-    implicit_names = implicit_parameter_names(body, explicit: !arguments.nil?)
+    implicit_names = implicit_parameter_names(arguments, body)
     arguments = implicit_names if arguments.nil?
     end_scope
     AST::Lambda.new(arguments.freeze, rewrite_implicit_block_parameter_reads(body_nodes(body), implicit_names))
@@ -784,9 +764,23 @@ class Builder
     value.to_sym
   end
 
-  def declare_local(name)
+  def declare_local(name, node = nil)
+    if NUMBERED_PARAMETERS.include?(name)
+      raise InvalidSyntax.new("`#{name}` is reserved for numbered parameters", node)
+    end
+
     @local_scopes.last.names[name] = true if name.is_a?(Symbol)
     name
+  end
+
+  # Called once for each name in a parameter list. Only names that start with an
+  # underscore can be repeated.
+  def declare_parameter(name)
+    if @local_scopes.last.names.key?(name) && !name.start_with?("_")
+      raise InvalidSyntax.new("Duplicated parameter name `#{name}`")
+    end
+
+    declare_local(name)
   end
 
   # A local variable is visible after its first assignment in the source.
@@ -833,14 +827,6 @@ class Builder
   def begin_method_scope(value)
     begin_scope
     value
-  end
-
-  def declare_method_parameter(name)
-    declare_local(name)
-  end
-
-  def declare_method_parameter_list(name)
-    [declare_local(name)].freeze
   end
 
   # The value of `{name:}`, which can be a constant.

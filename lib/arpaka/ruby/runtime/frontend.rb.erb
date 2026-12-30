@@ -64,7 +64,7 @@ def self.parse_tokens(tokens, lexical_context: nil, source_encoding: Encoding::U
 rescue Parser::ParseError => error
   raise ParseError.new(error, locations&.token_location)
 rescue Builder::InvalidSyntax => error
-  raise ParseError.new(error, locations&.node_location(error.node))
+  raise ParseError.new(error, error.node ? locations&.node_location(error.node) : locations&.symbol_location)
 end
 private_class_method :parse_tokens
 private_constant :Parser

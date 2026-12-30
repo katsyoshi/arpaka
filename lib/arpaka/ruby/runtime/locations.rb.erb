@@ -59,6 +59,11 @@ class LocationIndex
     location(*offsets.take(2)) if offsets
   end
 
+  # The last symbol of the rule whose action is running.
+  def symbol_location
+    location(*@stack.last.take(2)) if @stack.last
+  end
+
   def node_location(node)
     location(*@ranges[node]) if @ranges[node]
   end
