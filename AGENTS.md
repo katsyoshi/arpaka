@@ -30,7 +30,8 @@ versions is not currently promised.
 - `lib/arpaka/ruby/`: Ruby frontend generator, CLI, source profiles, Action mappings and runtime templates.
 - `exe/arpaka`: installed generation command.
 - `tool/ruby/`: development entry point for frontend generation and checks.
-- `vendor/ruby/`, `vendor/ruby-4.1/`: pinned Ruby 4.0 and 4.1 grammars, preprocessing tools and license files.
+- `vendor/ruby/`: pinned grammar of a development revision between Ruby 4.0 and 4.1, preprocessing tools and license files.
+- `vendor/ruby-4.0/`, `vendor/ruby-4.1/`: the same files of the v4.0.10 and v4.1.0 releases.
 - `sig/lrama/ruby.rbs`: RBS declarations.
 - `test/lrama/*_test.rb`: Test::Unit tests; `test/test_helper.rb` loads the library.
 - `arpaka.gemspec`: gem metadata and runtime dependencies.

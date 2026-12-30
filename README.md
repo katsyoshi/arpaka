@@ -37,8 +37,9 @@ Generated `.rb` files have no gem dependencies and can also be required normally
 without Ruby Box.
 
 Generation always needs Ruby 4.0 or later, but the input can also be the `parse.y`
-of Ruby 3.3, 3.4 or 4.1, passed with `--parse-y`. Those profiles target one revision
-each: v3.3.10, v4.1.0 and the 3.4 revision recorded in `lib/arpaka/ruby/profiles/`.
+of Ruby 3.3, 3.4, 4.0 or 4.1, passed with `--parse-y`. Those profiles target one
+revision each: v3.3.10, v4.0.10, v4.1.0 and the 3.4 revision recorded in
+`lib/arpaka/ruby/profiles/`.
 
 ## Installation
 
@@ -148,11 +149,11 @@ to the application; even `1 / 0` produces a tree without performing division.
 
 Provide a Ruby source tree containing `parse.y`, `tool/id2token.rb`,
 `defs/id.def`, `COPYING` and `BSDL`. Arpaka does not download Ruby sources.
-The first supported source profile is ruby/ruby revision
-`37d60dd3241d5fdb10ca43f36077f5d556ae1b8d`; other revisions are not automatically
-supported. Input checksums and expanded rule mappings are checked before
-applying Actions. Changed input files are reported and generation stops.
-Even comment-only changes currently require updating the source profile.
+The source profiles target ruby/ruby v4.0.10, v4.1.0 and the development revision
+`37d60dd3241d5fdb10ca43f36077f5d556ae1b8d` between them, which was the only one
+before Arpaka 2.2.0; other revisions are not automatically supported. Input
+checksums and expanded rule mappings are checked before applying Actions. Changed
+input files are reported, and generation stops when a changed rule has no Action.
 
 ```sh
 RUBY_BOX=1 bundle exec arpaka generate \
@@ -323,8 +324,9 @@ RUBY_BOX=1 bundle exec rake benchmark:parse
 The first `rake test` downloads the Ruby 3.3 and 3.4 grammars and three small TRICK
 repositories, pinned to fixed revisions, into `tmp/sources`. Later runs use that copy.
 
-Development commands default to the pinned Ruby 4.0 source fixture in `vendor/ruby`.
-That of Ruby 4.1 is in `vendor/ruby-4.1`.
+Development commands default to the source fixture in `vendor/ruby`, a pinned
+development revision between Ruby 4.0 and 4.1. Those of the v4.0.10 and v4.1.0
+releases are in `vendor/ruby-4.0` and `vendor/ruby-4.1`.
 In an uninstalled checkout, invoke the CLI with
 `RUBY_BOX=1 bundle exec ruby -Ilib exe/arpaka generate ...`.
 Set `RUBY_SOURCE` to select another source directory, such as `vendor/ruby-4.1`. Normal CLI/API usage always
