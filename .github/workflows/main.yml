@@ -117,7 +117,8 @@ jobs:
               "trick2022" => "external/trick2022",
               "trick2025" => "external/trick2025"
             }
-            corpora.each do |name, root|
+            corpora.each do |name, directory|
+              root = File.expand_path(directory)
               Dir[File.join(root, "**", "*.rb")].sort.each do |file|
               source = File.binread(file).force_encoding(Encoding::UTF_8)
               reason = nil
@@ -139,7 +140,7 @@ jobs:
                 reason = "#{error.class}: #{error.message}"
               end
               record = { "type" => "reference", "corpus" => name,
-                "path" => file.delete_prefix(File.expand_path(root) + File::SEPARATOR), "sha256" => Digest::SHA256.hexdigest(source),
+                "path" => file.delete_prefix(root + File::SEPARATOR), "sha256" => Digest::SHA256.hexdigest(source),
                 "status" => status, "elapsed_seconds" => 0.0, "tree" => canonical }
               record["reason"] = reason if reason
               puts JSON.generate(record, max_nesting: false)
@@ -149,8 +150,9 @@ jobs:
       - name: Generate frontend
         env:
           RUBY_BOX: '1'
-          OUTPUT: ractor-frontend.rb
-        run: bundle exec rake ruby:generate
+        run: >-
+          bundle exec ruby -Ilib exe/arpaka generate --ruby-source vendor/ruby
+          --class-name CompatibilityFrontend --output ractor-frontend.rb
       - name: Run Thread compatibility check
         env:
           RUBY_BOX: ''
@@ -168,6 +170,7 @@ jobs:
             --parallel thread \
             --report thread-report.jsonl
       - name: Run Ractor compatibility check
+        if: ${{ !cancelled() }}
         env:
           RUBY_BOX: ''
         run: |
