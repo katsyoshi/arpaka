@@ -195,3 +195,48 @@ jobs:
             thread-report.jsonl
             ractor-report.jsonl
           if-no-files-found: ignore
+
+  # The compatibility jobs do not fail the workflow, so their failures are
+  # written to an issue.
+  report-compatibility-failure:
+    needs: ractor-compatibility
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    name: Report compatibility failures
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Download compatibility reports
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          pattern: compatibility-reports-*
+          path: reports
+      - name: Write failures to an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: Compatibility check failed
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > jobs.json
+          ruby tool/compatibility_issue.rb jobs.json reports "$RUN_URL" > issue.md
+          if [ ! -s issue.md ]; then
+            echo "No compatibility job failed."
+            exit 0
+          fi
+          cat issue.md >> "$GITHUB_STEP_SUMMARY"
+          number=$(gh api -X GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f creator='github-actions[bot]' -f per_page=100 \
+            --jq 'map(select(.title == env.TITLE and .pull_request == null))[0].number // empty')
+          if [ -n "$number" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" -F body=@issue.md --jq .html_url
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$TITLE" -F body=@issue.md --jq .html_url
+          fi

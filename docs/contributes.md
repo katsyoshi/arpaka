@@ -47,6 +47,10 @@ Ractor count, GC setting and result summary. The comparison report should be
 uploaded as an Artifact. The much larger Oracle should normally remain in the
 job workspace and only be uploaded for a failed or explicitly requested run.
 
+A failed inspection on `main` does not fail the workflow. It opens an issue named
+"Compatibility check failed" with the failed jobs and files, or adds a comment
+to it while it is open. Close the issue once the failures are fixed.
+
 ### Reference benchmark
 
 The following measurement was made with Ruby 4.0.7 against the Rails
