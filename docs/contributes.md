@@ -31,9 +31,9 @@ ordinary pull request validation depend on large external repositories, and
 the test-suite omission is not a change to the runner's `--parallel ractor`
 option.
 
-## Weekly compatibility inspection
+## Daily compatibility inspection
 
-The weekly inspection is intended for larger real-world inputs, especially the
+The daily inspection is intended for larger real-world inputs, especially the
 Rails repository and the TRICK programs. It is a diagnostic and compatibility
 inspection, not a replacement for pull request CI.
 
