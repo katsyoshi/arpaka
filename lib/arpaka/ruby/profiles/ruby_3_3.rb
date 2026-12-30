@@ -3,6 +3,7 @@
 # Ruby 3.3.10 (v3_3_10) profile. Rule IDs are local to this grammar.
 {
  "name" => "ruby-3.3",
+ "recorded_rules" => "profiles/ruby_3_3_rules.json",
  "source_tag" => "v3_3_10",
  "source_revision" => "343ea050023cfc0374fdea6fdf625b2f57b716a4",
  "source_sha256" => "0347b145280f89b0052aaaa506aa2022c9abdfa2c37677203d53a1a2b3e35861",

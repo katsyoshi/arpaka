@@ -53,7 +53,9 @@ Dir.mktmpdir("arpaka-package-") do |directory|
        lib/arpaka/ruby/actions.rb lib/arpaka/ruby/upstream_rules.json
        lib/arpaka/ruby/source.json lib/arpaka/ruby/profile.rb
        lib/arpaka/ruby/profiles/ruby_3_3.rb
+       lib/arpaka/ruby/profiles/ruby_3_3_rules.json
        lib/arpaka/ruby/profiles/ruby_3_4.rb
+       lib/arpaka/ruby/profiles/ruby_3_4_rules.json
        lib/arpaka/ruby/profiles/ruby_4_0.rb
        lib/arpaka/ruby/profiles/ruby_4_1.rb
        lib/arpaka/ruby/runtime/lexer.rb.erb

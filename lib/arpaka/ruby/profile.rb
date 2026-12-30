@@ -8,6 +8,7 @@ module Arpaka
       # A development snapshot of Ruby between 4.0 and 4.1, pinned in source.json.
       CURRENT = {
         "name" => "ruby-4.1-dev",
+        "recorded_rules" => "upstream_rules.json",
         "actions" => ::Arpaka::Ruby::Actions::ACTIONS,
         # Rule numbers are stable only within one parse.y revision.  Keep
         # this Ruby 4.0-specific reduction keyed by its grammar signature so
@@ -127,16 +128,9 @@ module Arpaka
       # over the Actions of the rules with the same shape and add those that changed.
       def self.derive(filename, name)
         changes = load(filename, name)
-        rules = JSON.parse(File.read(File.join(__dir__, "upstream_rules.json")))
-        shapes = shapes(rules)
-        inherited = rules.filter_map do |rule|
-          action = CURRENT.fetch("compatibility_actions")[[rule.fetch("lhs"), rule.fetch("rhs")]] ||
-            CURRENT.fetch("actions")[rule.fetch("id")]
-          [shapes.fetch(rule.fetch("id")), action] if action
-        end.to_h
         CURRENT.merge(changes, "actions" => {}.freeze, "compatibility_actions" => {}.freeze,
           "runtime" => CURRENT.fetch("runtime").merge(changes.fetch("runtime")).freeze,
-          "rules" => inherited.merge(changes.fetch("rules")).freeze).freeze
+          "rules" => recorded_actions(CURRENT).merge(changes.fetch("rules")).freeze).freeze
       end
 
       # Rule ID to a key that does not depend on rule or mid-rule action numbers.
@@ -158,19 +152,29 @@ module Arpaka
         name.match?(/\A\$?@\d+\z/)
       end
 
-      # The Action of each rule ID, or nil for rules without one.
+      # The Action of each rule ID, or nil for rules without one. The IDs of the
+      # profile belong to its recorded grammar and can be shifted in this one, so
+      # the Actions are found by the shape of the rule.
       def self.actions(profile, inventory)
-        shapes = shapes(inventory) if profile.key?("rules")
+        shapes = shapes(inventory)
+        actions = profile["rules"] || recorded_actions(profile)
         inventory.to_h do |rule|
           id = rule.fetch("id")
-          action = if shapes
-            profile.fetch("rules")[shapes.fetch(id)]
-          else
-            profile.fetch("compatibility_actions", {})[[rule.fetch("lhs"), rule.fetch("rhs")]] ||
-              profile.fetch("actions")[id]
-          end
+          action = profile.fetch("compatibility_actions")[[rule.fetch("lhs"), rule.fetch("rhs")]] ||
+            actions[shapes.fetch(id)]
           [id, action]
         end
+      end
+
+      # The Actions of the grammar that the profile was made for, keyed by shape.
+      def self.recorded_actions(profile)
+        rules = JSON.parse(File.read(File.join(__dir__, profile.fetch("recorded_rules"))))
+        shapes = shapes(rules)
+        rules.filter_map do |rule|
+          action = profile.fetch("compatibility_actions")[[rule.fetch("lhs"), rule.fetch("rhs")]] ||
+            profile.fetch("actions")[rule.fetch("id")]
+          [shapes.fetch(rule.fetch("id")), action] if action
+        end.to_h
       end
 
       def self.legacy
