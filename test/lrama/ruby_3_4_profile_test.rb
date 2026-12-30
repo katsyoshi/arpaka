@@ -58,7 +58,7 @@ class Ruby34ProfileTest < Test::Unit::TestCase
 
     block = frontend.parse("foo { it }").statements.first
     assert_equal([:"<it>"], block.parameters.value)
-    ["->() { it }", "->() { _1 }", "proc { || it }"].each do |source|
+    ["->() { it }", "->() { _1 }", "proc { || it }", "->(x) { it }", "-> { it + _1 }", "proc { _1; proc { _2 } }"].each do |source|
       assert_raise(frontend::ParseError, source) { frontend.parse(source) }
     end
   end
