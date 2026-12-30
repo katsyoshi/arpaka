@@ -289,7 +289,8 @@ class Lexer
 
   attr_writer :nested
 
-  def initialize(source, filename: "(ruby)", initial_line: 1, track_offsets: false, record_history: false)
+  # A fragment is a part of a source, such as the body of a heredoc.
+  def initialize(source, filename: "(ruby)", initial_line: 1, track_offsets: false, record_history: false, fragment: false)
     @track_offsets = track_offsets
     unless source.is_a?(String)
       raise ArgumentError, "source must be a String"
@@ -301,7 +302,7 @@ class Lexer
     @source = source.b
     @filename = filename
     # Positions count the bytes of the source, including a byte order mark.
-    @source_start = @source.start_with?(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK.bytesize : 0
+    @source_start = !fragment && @source.start_with?(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK.bytesize : 0
     @index = @source_start
     @line = initial_line
     @column = @source_start
@@ -1521,7 +1522,7 @@ class Lexer
   end
 
   def interpolated_content_tokens(source, start, segments)
-    lexer = self.class.new(source, filename: @filename, track_offsets: @track_offsets)
+    lexer = self.class.new(source, filename: @filename, track_offsets: @track_offsets, fragment: true)
     lexer.context.local_scope = @context.local_scope
     lexer.instance_variable_set(:@source_encoding, @source_encoding)
     tokens = lexer.send(:read_interpolated_body, start)
@@ -1566,7 +1567,7 @@ class Lexer
 
   # Reads the same source from the current position with its own context.
   def nested_lexer
-    lexer = self.class.new("", filename: @filename, track_offsets: @track_offsets)
+    lexer = self.class.new("", filename: @filename, track_offsets: @track_offsets, fragment: true)
     lexer.context.local_scope = @context.local_scope
     lexer.send(:nest, @source, @source_encoding, position, @nested ? @local_variables : {})
     lexer
@@ -1614,7 +1615,8 @@ class Lexer
   end
 
   def interpolated_expression_tokens(expression, offset, line)
-    lexer = self.class.new(expression, filename: @filename, initial_line: line, track_offsets: @track_offsets)
+    lexer = self.class.new(expression, filename: @filename, initial_line: line, track_offsets: @track_offsets,
+      fragment: true)
     lexer.context.local_scope = @context.local_scope
     lexer.nested = true
     tokens = []

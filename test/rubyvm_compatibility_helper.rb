@@ -731,6 +731,8 @@ module RubyVMCompatibility
     "[*b, k: 1]", "[*b, **c]", "[*b, 1, k: 1]", "def f(...) = g(*a, ...)", "def f(...) = g(1, *a, ...)",
     "{:a=>1}", "{:a=>1, :b=>[:c]}", "f :a=>1", "{:a= =>1}", "{:a==>1}", ":a==b", ":a=~b", "[:a=, :b]",
     "\uFEFFa = 1", "\uFEFF__END__\n1", "\uFEFF __END__\nz", "\uFEFF=begin\n=end\na",
+    "<<A\n\uFEFFx\nA\n", "<<~A\n  \uFEFFx\nA\n", "<<'A'\n\uFEFFx\nA\n", "<<A\n\uFEFF\#{1}y\nA\n",
+    "\"\uFEFFx\"", "%W[\uFEFFx]", "\"\#{\uFEFFx = 1}\"", "<<A\n\#{\uFEFFx}\nA\n",
     "-> { _1 }", "proc { _1 }", "->() { 1 }", "proc { || 1 }", "->() { -> { _1 } }", "proc { || a { _1 } }",
     "it = 1; ->() { it }", "it = 1; proc { || it }", "->() { it = 1; it }", "->() { it() }", "->() { _10 }", "-> { _10 }"
   ].freeze
