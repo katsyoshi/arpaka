@@ -101,7 +101,7 @@ class <%= class_name %>
           @lookahead_value = value
           @lookahead_state = state
           id = token.is_a?(Integer) ? token : TOKENS[token.to_s]
-          lookahead = id && id >= 0 ? (YYTRANSLATE[id] || 2) : 2
+          lookahead = id&.between?(0, YYTRANSLATE.length - 1) ? YYTRANSLATE[id] : 2
           # The reserved error symbol is internal to recovery, never lexer input.
           raise ParseError.new(token, state) if lookahead == 1
         end

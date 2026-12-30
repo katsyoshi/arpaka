@@ -408,6 +408,17 @@ class Lrama::RubyTest < Test::Unit::TestCase
     assert_raise(Lrama::Ruby::Error) { compile(grammar, mode: :recognizer) }
   end
 
+  test "token IDs out of range are unknown tokens" do
+    parser_class = compile("%token NUM 300\n%%\ns: NUM { $$ = $1 };", class_name: "Demo")
+    assert_equal(7, parser_class.new.parse([[300, 7]]))
+    assert_equal(7, parser_class.new.parse([[300, 7], [0, nil]]))
+    [-(2**100), -1, 299, 301, 302, 303, 9999, 2**31, 2**63, 2**100].each do |id|
+      error = assert_raise(parser_class::ParseError, id.to_s) { parser_class.new.parse([[id, 1]]) }
+      assert_equal(id, error.token)
+      assert_raise(parser_class::ParseError, id.to_s) { parser_class.new.parse([[300, 7], [id, 1]]) }
+    end
+  end
+
   test "error productions can be retained without enabling recovery" do
     grammar = "%token NUMBER\n%%\nstart: NUMBER { $$ = $1 } | error { raise 'recovery ran' };"
     assert_raise(Lrama::Ruby::Error) { compile(grammar) }

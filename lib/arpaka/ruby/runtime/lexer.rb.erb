@@ -924,6 +924,8 @@ class Lexer
     else
       base = 10
       skip_digits(base)
+      # A zero before other digits makes the number octal. `00.1` is an error.
+      octal = @source.getbyte(start) == 48 && @index - start > 1
       fraction = byte == 46 && digit_byte?(byte(1), 10)
       if fraction
         advance
@@ -937,8 +939,9 @@ class Lexer
     end
     text = @source.byteslice(start, @index - start)
     fail!("invalid numeric literal", start) if text.empty? || text.start_with?("_") || text.end_with?("_") ||
-      text.include?("__") || text.include?("_.") || exponent && text.match?(/_e/i)
-    base = 8 if base == 10 && text.start_with?("0") && !fraction && !exponent
+      text.include?("__") || text.include?("_.") || exponent && text.match?(/_e/i) ||
+      octal && (fraction || exponent)
+    base = 8 if octal
     suffix = numeric_suffix(exponent)
     value = if suffix.start_with?("r")
       Rational(fraction ? text : Integer(text, base))

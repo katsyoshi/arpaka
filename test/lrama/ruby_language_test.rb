@@ -474,8 +474,20 @@ class ArpakaTest < Test::Unit::TestCase
     end
   end
 
+  test "leading zeros make a number octal only without an explicit base" do
+    {
+      "0d010" => 10, "0d09" => 9, "0D0_9" => 9, "0d00" => 0, "0d0123r" => 123r, "0d0010i" => 10i, "0d010ri" => 10ri,
+      "010" => 8, "0_1_0" => 8, "010r" => 8r, "010i" => 8i, "0" => 0, "00" => 0, "0o10" => 8, "0x010" => 16, "0b010" => 2,
+      "0.1" => 0.1, "0.0" => 0.0, "0.01" => 0.01, "0e1" => 0.0, "0.0e01" => 0.0, "0.1r" => 0.1r, "10.05" => 10.05
+    }.each do |source, value|
+      assert_equal(value, eval(source), source)
+      assert_equal([AST::Literal.new(value)], GeneratedRubyFrontend.parse(source).statements, source)
+      assert_equal(value.class, GeneratedRubyFrontend.parse(source).statements.first.value.class, source)
+    end
+  end
+
   test "invalid numeric literals are rejected" do
-    %w[1_ 1__0 0x 0x_1 08 0_8 1_.5 1_e5 1e5r 0b2].each do |source|
+    %w[1_ 1__0 0x 0x_1 08 0_8 1_.5 1_e5 1e5r 0b2 00.1 08.0 01.5 0_0.1 00.1r 00.1i 00e1 09e1 0d_1].each do |source|
       assert_raise_kind_of(GeneratedRubyFrontend::Error, source) { GeneratedRubyFrontend.parse(source) }
     end
   end
@@ -1963,6 +1975,79 @@ class ArpakaTest < Test::Unit::TestCase
       statement = GeneratedRubyFrontend.parse(source).statements.first
       assert_equal([AST::LocalRead.new(:it)], statement.body, source)
     end
+  end
+
+  test "implicit parameters are errors in the default values of a parameter list" do
+    [
+      "->(x = it) { x }", "->(x = _1) { x }", "->(x: it) { x }", "->(x = it; y) { x }", "-> x = it do x end",
+      "proc { |x = _1| x }", "proc { |x = it| x }", "proc { |x: _1| x }", "proc { |a, (b, c), x = it, *d| x }",
+      "proc { |x = [it.y]| x }", "proc { |x = \"\#{it}\"| x }", "proc { |x = foo(it) { it }| x }",
+      "->(x = (it; it = 1)) { x }", "proc { ->(x = it) { x } }",
+    ].each { |source| assert_implicit_parameter_error(/with an explicit parameter list/, source) }
+  end
+
+  test "default values can read variables, call methods and have blocks with implicit parameters" do
+    {
+      "it = 1; ->(x = it) { x }" => AST::LocalRead.new(:it), "it = 1; proc { |x = it| x }" => AST::LocalRead.new(:it),
+      "proc { |it, x = it| x }" => AST::LocalRead.new(:it),
+      "->(x = it()) { x }" => AST::Call.new(:it, []), "proc { |x = it(1)| x }" => AST::Call.new(:it, [AST::Literal.new(1)]),
+      "def f(x = it); end" => AST::BareCall.new(:it), "proc { def f(x = _1); end }" => AST::BareCall.new(:_1)
+    }.each do |source, value|
+      assert_valid(source)
+      node = GeneratedRubyFrontend.parse(source).statements.last
+      node = node.body.first if source.start_with?("proc { def")
+      parameters = node.is_a?(AST::BlockCall) ? node.parameters.value : Array(node.arguments)
+      assert_equal(value, parameters.last.value, source)
+    end
+    [
+      "->(x = proc { it }) { x }", "->(x = proc { _1 }) { x }", "proc { |x = -> { it }| x }", "->(x = it { 1 }) { x }",
+      "->(x = proc { _1 }) { proc { _1 } }", "proc { |x = def f; it; end| x }", "->(x = (it = 1; it)) { x }",
+    ].each { |source| assert_valid(source) }
+  end
+
+  test "numbered parameters cannot be assigned or declared" do
+    [
+      "_1 = 3", "_9 = 3", "proc { _1 = 3 }", "proc { _1; _1 = 2 }", "_1 += 1", "_1 ||= 1", "_1, a = 1, 2", "a, (b, *_1) = 1",
+      "for _1 in [] do end", "begin; rescue => _1; end", "1 => _1", "1 in [*_1]", "1 in {_1:}", "1 in {**_1}",
+      "/(?<_1>.)/ =~ a",
+      "->(_1) { _1 }", "->(*_1) {}", "->(**_1) {}", "->(&_1) {}", "->(_1:) {}", "->(_1 = 1) {}", "->(;_1) {}",
+      "proc { |_1| }", "proc { |a, _9| }", "proc { |(a, *_1)| }", "proc { |(a, (_1, b))| }", "proc { |_1: 1| }", "proc { |a; _1| }",
+      "def f(_1); end", "def f(*_1) = 1", "def f((_1, a)); end", "def f _1; end", "def self.f(_1:); end",
+    ].each { |source| assert_name_error(/\A`_[19]` is reserved for numbered parameters\z/, source) }
+
+    ["_10 = 3; _10", "_0 = 3", "_ = 3", "__1 = 3", "_1a = 3", "->(_10) { _10 }", "proc { |_0| _0 }", "def f(_10); end",
+      "a._1 = 3", "a&._1 += 1", "@_1 = 3", "$_1 = 3"].each { |source| assert_valid(source) }
+  end
+
+  test "parameter names cannot be repeated" do
+    [
+      "proc { |x, x| x }", "proc { |x, (x, y)| x }", "proc { |(x, y), x| x }", "proc { |(x, (y, x))| x }", "proc { |(x, *x)| x }",
+      "proc { |x, *x| x }", "proc { |*x, x| x }", "proc { |x, x = 1| x }", "proc { |x = 1, x| x }", "proc { |x, x:| x }",
+      "proc { |x:, x: 1| x }", "proc { |x, **x| x }", "proc { |x, &x| x }", "proc { |x; x| x }", "proc { |;x, x| x }",
+      "x = 1; proc { |x, x| x }", "proc { |y = (x = 1), x| x }",
+      "->(x, x) { x }", "->(x; x) { x }", "-> x, x { x }",
+      "def f(x, x); end", "def f(x, *x); end", "def f(x:, x: 1); end", "def f((x, y), x); end", "def f x, x; end",
+      "def self.f(x, &x); end", "def f(x, x) = 1", "def f(y = (x = 1), x); end",
+    ].each { |source| assert_name_error(/\ADuplicated parameter name `x`\z/, source) }
+
+    [
+      "proc { |_, _| _ }", "proc { |_10, _10| _10 }", "->(_x, _x; _x) { _x }", "def f(_, _); end",
+      "def f(_x, (_x, y), *_x, _x:, **_x, &_x); end",
+      "x = 1; proc { |x| x }", "x = 1; proc { |;x| x }", "proc { |x| proc { |x| x } }", "proc { |x| proc { |y; x| x } }",
+      "proc { |x = proc { |x| x }| x }", "proc { |x = (x = 1)| x }", "def f(x = x); end", "def f(x) x = 1; x end",
+      "x = 1; def f(x); end", "def f(x = def g(x); end); end", "def f(x, ...); g(...); end",
+    ].each { |source| assert_valid(source) }
+  end
+
+  def assert_valid(source)
+    assert_nothing_raised(source) { RubyVMReference.parse(source) }
+    assert_nothing_raised(source) { GeneratedRubyFrontend.parse(source) }
+  end
+
+  def assert_name_error(message, source)
+    assert_raise(SyntaxError, source) { RubyVMReference.parse(source) }
+    error = assert_raise(GeneratedRubyFrontend::ParseError, source) { GeneratedRubyFrontend.parse(source) }
+    assert_match(message, error.message, source)
   end
 
   def assert_implicit_parameter_error(reason, source)
