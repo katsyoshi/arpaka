@@ -55,7 +55,7 @@ class SourceLocationsTest < Test::Unit::TestCase
   end
 
   test "reports an implicit parameter where it is read" do
-    ["x\n->() { a; it }", "x\nproc { || it }"].each do |source|
+    ["x\n->() { a; it }", "x\nproc { || it }", "x\nproc { |a| a; it }", "x\n-> { _1; it }"].each do |source|
       error = assert_raise(GeneratedRubyFrontend::ParseError) do
         GeneratedRubyFrontend.parse_with_locations(source, filename: "broken.rb")
       end

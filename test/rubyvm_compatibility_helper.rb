@@ -734,12 +734,18 @@ module RubyVMCompatibility
     "<<A\n\uFEFFx\nA\n", "<<~A\n  \uFEFFx\nA\n", "<<'A'\n\uFEFFx\nA\n", "<<A\n\uFEFF\#{1}y\nA\n",
     "\"\uFEFFx\"", "%W[\uFEFFx]", "\"\#{\uFEFFx = 1}\"", "<<A\n\#{\uFEFFx}\nA\n",
     "-> { _1 }", "proc { _1 }", "->() { 1 }", "proc { || 1 }", "->() { -> { _1 } }", "proc { || a { _1 } }",
-    "it = 1; ->() { it }", "it = 1; proc { || it }", "->() { it = 1; it }", "->() { it() }", "->() { _10 }", "-> { _10 }"
+    "it = 1; ->() { it }", "it = 1; proc { || it }", "->() { it = 1; it }", "->() { it() }", "->() { _10 }", "-> { _10 }",
+    "->(it) { it }", "-> it { it }", "proc { |it| it }", "proc { |(a, it), *b| it }", "proc { |a, it: 1| it }",
+    "proc { |*it| it }", "proc { |&it| it }", "it = 1; ->(x) { it }", "it = 1; proc { it + _1 }",
+    "->(x) { it() }", "->(x) { proc { _1 } }", "proc { |x| x.a { _1 } }", "proc { it = 1; it + _1 }",
+    "proc { proc { _1 }; proc { _2 } }", "proc { _1 }.a { _1 }", "proc { _1; proc { |x| x } }",
+    "proc { _1; def f; proc { _1 }; end }", "proc { _1 + _3 }"
   ].freeze
 
   # Ruby 3.3 does not support these.
   SOURCES_SINCE_3_4 = [
-    "-> { it }", "proc { it }", "->() { -> { it } }", "proc { || a { it } }",
+    "-> { it }", "proc { it }", "proc { it; proc { it } }", "proc { proc { it }; it }", "-> { it; -> { _1 } }",
+    "-> { _1; -> { it } }", "->(x) { -> { it } }", "-> { it; it = 1; it }", "->() { -> { it } }", "proc { || a { it } }",
     "::A ||= foo 1",
     "-> { it }",
     "a { it }",

@@ -108,8 +108,8 @@ class Ruby33ProfileTest < Test::Unit::TestCase
     block = frontend.parse("foo { it }").statements.first
     assert_equal(:none, block.parameters.kind)
     assert_equal([frontend::AST::BareCall.new(:it)], block.body)
-    ["->() { it }", "proc { || it }"].each { |source| assert_nothing_raised(source) { frontend.parse(source) } }
-    ["->() { _1 }", "proc { || _1 }"].each do |source|
+    ["->() { it }", "proc { || it }", "->(x) { it }", "-> { it + _1 }"].each { |source| assert_nothing_raised(source) { frontend.parse(source) } }
+    ["->() { _1 }", "proc { || _1 }", "proc { |x| _1 }", "proc { _1; proc { _2 } }"].each do |source|
       assert_raise(frontend::ParseError, source) { frontend.parse(source) }
     end
   end

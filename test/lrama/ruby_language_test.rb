@@ -1873,18 +1873,55 @@ class ArpakaTest < Test::Unit::TestCase
     end
   end
 
-  test "implicit parameters are errors with an explicit empty parameter list" do
+  test "implicit parameters are errors with an explicit parameter list" do
     [
       "->() { it }", "->() { _1 }", "->() do it end", "->(;x) { it }", "->() { it; it = 1 }",
       "->() { x(it) + _2 }", "->() { \"\#{it}\" }", "->() { it.a { it } }",
       "proc { || it }", "proc { || _1 }", "proc { | | it }", "proc { |;x| it }", "proc do || it end",
       "a.b(1) { || it }", "super { || _1 }",
-    ].each do |source|
-      assert_raise(SyntaxError, source) { RubyVMReference.parse(source) }
-      error = assert_raise(GeneratedRubyFrontend::ParseError, source) { GeneratedRubyFrontend.parse(source) }
-      assert_match(/\A`(it|_[12])` is not allowed with an explicit parameter list\z/, error.message)
-      assert_equal(:tIDENTIFIER, error.token)
+      "->(x) { it }", "-> x { it }", "->(x) { _2 }", "proc { |x| it }", "proc { |x| _1 }",
+      "->(x = 1) { it }", "->(*) { it }", "proc { |x,| it }", "proc { |(x, y)| _1 }", "proc { |k:| it }",
+      "proc { |&b| _1 }", "proc { |x| proc { it }; it }",
+    ].each { |source| assert_implicit_parameter_error(/with an explicit parameter list/, source) }
+  end
+
+  test "implicit it and numbered parameters are errors in the same block" do
+    [
+      "-> { it + _1 }", "-> { _1 + it }", "proc { it + _1 }", "proc { _1 + it }", "proc do it; _2 end",
+      "proc { _1; it; it = 1 }", "proc { x(it); _1 }",
+    ].each { |source| assert_implicit_parameter_error(/with `(it|_[12])` in the same block/, source) }
+  end
+
+  test "numbered parameters are errors in nested blocks" do
+    [
+      "proc { _1; proc { _1 } }", "proc { proc { _1 }; _1 }", "-> { _1; -> { _2 } }", "-> { -> { _2 }; _1 }",
+      "proc { _1; -> { _1 } }", "-> { proc { _1 }; _1 }", "proc { proc { proc { _1 } }; _1 }",
+      "proc { _1; proc { proc { _1 } } }", "proc { proc { |x| proc { _1 } }; _1 }", "proc { _1.a { _1 } }",
+    ].each { |source| assert_implicit_parameter_error(/with `_[12]` in an inner block/, source) }
+  end
+
+  # The compatibility samples compare the ASTs of valid code. This one starts with
+  # a read of the implicit `it`, which the assignment after it does not change.
+  test "an assignment to it does not change earlier reads" do
+    lambda_node = GeneratedRubyFrontend.parse("-> { it; it = 1; it }").statements.first
+    assert_equal([:"<it>"], lambda_node.arguments)
+    assert_equal([AST::LocalRead.new(:"<it>"), AST::LocalWrite.new(:it, AST::Literal.new(1)), AST::LocalRead.new(:it)],
+      lambda_node.body)
+  end
+
+  test "a block-local it is not an implicit parameter" do
+    ["proc { |a;it| it }", "proc { |;it| it }", "->(;it) { it }"].each do |source|
+      statement = GeneratedRubyFrontend.parse(source).statements.first
+      assert_equal([AST::LocalRead.new(:it)], statement.body, source)
     end
+  end
+
+  def assert_implicit_parameter_error(reason, source)
+    assert_raise(SyntaxError, source) { RubyVMReference.parse(source) }
+    error = assert_raise(GeneratedRubyFrontend::ParseError, source) { GeneratedRubyFrontend.parse(source) }
+    assert_match(/\A`(it|_[12])` is not allowed /, error.message, source)
+    assert_match(reason, error.message, source)
+    assert_equal(:tIDENTIFIER, error.token)
   end
 
   # A Ractor may read a constant only when its value is frozen all the way down.

@@ -1,9 +1,15 @@
 class Builder
   attr_reader :modifier_nodes
 
-  BlockBody = Data.define(:parameters, :explicit_parameters, :body, :outer_local_names, :style)
+  BlockBody = Data.define(:parameters, :body, :style)
   # Local variables of one scope. A block also sees the variables of its parent.
-  LocalScope = Data.define(:names, :parent)
+  # `numbered_reads` has a read of a numbered parameter for each inner block that
+  # contains one, at any depth.
+  LocalScope = Data.define(:names, :parent, :numbered_reads) do
+    def initialize(names: {}, parent: nil, numbered_reads: [])
+      super
+    end
+  end
   private_constant :BlockBody, :LocalScope
 
   # Code that the grammar accepts but Ruby rejects, such as `->() { it }`.
@@ -27,7 +33,7 @@ class Builder
     @modifier_nodes = {}.compare_by_identity
     @begin_bodies = {}.compare_by_identity
     @keyword_arguments = []
-    @local_scopes = [LocalScope.new({}, nil)]
+    @local_scopes = [LocalScope.new]
   end
 
   def program(statements)
@@ -166,17 +172,7 @@ class Builder
 
   def block_call(call, body)
     if body.is_a?(BlockBody)
-      parameters = body.parameters
-      implicit_names = []
-      if parameters.is_a?(AST::BlockParameters) && parameters.kind == :none
-        reject_implicit_parameters(body.body) if body.explicit_parameters
-        implicit_names = implicit_block_parameter_names(body.body, body.outer_local_names)
-        unless implicit_names.empty?
-          parameters = AST::BlockParameters.new(:required, implicit_names.freeze)
-        end
-      end
-      resolved_body = rewrite_implicit_block_parameter_reads(body.body, implicit_names)
-      AST::BlockCall.new(call, parameters, resolved_body, body.style)
+      AST::BlockCall.new(call, body.parameters, body.body, body.style)
     else
       AST::BlockCall.new(call, nil, body_nodes(body), nil)
     end
@@ -184,9 +180,14 @@ class Builder
 
   # `parameters` is nil for a block without a parameter list, unlike `{ || }`.
   def block_body(parameters, body, style = nil)
-    outer_local_names = local?(:it) ? [:it].freeze : [].freeze
+    implicit_names = implicit_parameter_names(body, explicit: !parameters.nil?)
     end_scope
-    BlockBody.new(parameters || begin_block_parameters(nil), !parameters.nil?, body_nodes(body), outer_local_names, style)
+    parameters ||= if implicit_names.empty?
+      begin_block_parameters(nil)
+    else
+      AST::BlockParameters.new(:required, implicit_names.freeze)
+    end
+    BlockBody.new(parameters, rewrite_implicit_block_parameter_reads(body_nodes(body), implicit_names), style)
   end
 
   def begin_block_parameters(value, locals = nil)
@@ -259,19 +260,36 @@ class Builder
     end
   end
 
-  def implicit_block_parameter_names(value, outer_local_names = [])
-    names = implicit_parameter_reads(value).map(&:name).uniq - outer_local_names
-    it_parameter = names.include?(:it) ? [:"<it>"] : []
-    maximum = (names - [:it]).map { |name| name.to_s.delete_prefix("_").to_i }.max
-    it_parameter + (maximum ? (1..maximum).map { |index| "_#{index}".to_sym } : [])
+  # The implicit parameters of a block or lambda whose scope is still open.
+  # Raises an error for reads that Ruby does not allow there.
+  def implicit_parameter_names(body, explicit:)
+    reads = implicit_parameter_reads(body)
+    reject_implicit_parameter(reads.first, "with an explicit parameter list") if explicit && reads.any?
+
+    it_reads, numbered = reads.partition { |read| read.name == :it }
+    if it_reads.any? && numbered.any?
+      later = reads.first.name == :it ? numbered.first : it_reads.first
+      reject_implicit_parameter(later, "with `#{reads.first.name}` in the same block")
+    end
+    record_numbered_parameter(numbered.first)
+    return [:"<it>"] if it_reads.any?
+
+    maximum = numbered.map { |read| read.name.to_s.delete_prefix("_").to_i }.max || 0
+    (1..maximum).map { |index| :"_#{index}" }
   end
 
-  # An explicit parameter list rules out implicit parameters, even if it is empty.
-  def reject_implicit_parameters(body)
-    read = implicit_parameter_reads(body).first
-    return unless read
+  # Only one of the blocks nested in each other can have numbered parameters.
+  def record_numbered_parameter(read)
+    scope = @local_scopes.last
+    inner = scope.numbered_reads.first
+    reject_implicit_parameter(read, "with `#{inner.name}` in an inner block") if read && inner
 
-    raise InvalidSyntax.new("`#{read.name}` is not allowed with an explicit parameter list", read)
+    read ||= inner
+    scope.parent.numbered_reads << read if read && scope.parent
+  end
+
+  def reject_implicit_parameter(read, reason)
+    raise InvalidSyntax.new("`#{read.name}` is not allowed #{reason}", read)
   end
 
   # Reads of `it` and `_1` to `_9` that belong to the block or lambda itself.
@@ -591,36 +609,10 @@ class Builder
   end
 
   def lambda_node(arguments, body)
-    parameter_names = lambda_parameter_names(arguments)
-    implicit_names = []
-    if arguments == [] || arguments.is_a?(AST::BlockParameters) && arguments.kind == :locals
-      reject_implicit_parameters(body)
-    elsif parameter_names.empty?
-      implicit_names = implicit_block_parameter_names(body, local?(:it) ? [:it] : [])
-      unless implicit_names.empty?
-        arguments = implicit_names
-      end
-    end
+    implicit_names = implicit_parameter_names(body, explicit: !arguments.nil?)
+    arguments = implicit_names if arguments.nil?
     end_scope
-    AST::Lambda.new((arguments || []).freeze, rewrite_implicit_block_parameter_reads(body_nodes(body), implicit_names))
-  end
-
-  def lambda_parameter_names(arguments)
-    values = arguments.nil? ? [] : arguments.is_a?(Array) ? arguments : [arguments]
-    values.flat_map do |value|
-      case value
-      when Symbol
-        [value]
-      when AST::Parameter
-        value.name.is_a?(Symbol) ? [value.name] : []
-      when Array
-        lambda_parameter_names(value)
-      when AST::BlockParameters
-        value.kind == :locals ? value.value : []
-      else
-        []
-      end
-    end
+    AST::Lambda.new(arguments.freeze, rewrite_implicit_block_parameter_reads(body_nodes(body), implicit_names))
   end
 <% if runtime.fetch("builder_methods", []).include?("pattern") -%>
   def pattern(kind, values)
@@ -794,12 +786,12 @@ class Builder
   end
 
   def begin_scope
-    @local_scopes << LocalScope.new({}, nil)
+    @local_scopes << LocalScope.new
     nil
   end
 
   def begin_nested_scope
-    @local_scopes << LocalScope.new({}, @local_scopes.last)
+    @local_scopes << LocalScope.new(parent: @local_scopes.last)
     nil
   end
 
