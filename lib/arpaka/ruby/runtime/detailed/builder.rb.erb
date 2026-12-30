@@ -1,10 +1,21 @@
 class Builder
   attr_reader :modifier_nodes
 
-  BlockBody = Data.define(:parameters, :body, :outer_local_names, :style)
+  BlockBody = Data.define(:parameters, :explicit_parameters, :body, :outer_local_names, :style)
   # Local variables of one scope. A block also sees the variables of its parent.
   LocalScope = Data.define(:names, :parent)
   private_constant :BlockBody, :LocalScope
+
+  # Code that the grammar accepts but Ruby rejects, such as `->() { it }`.
+  class InvalidSyntax < StandardError
+    attr_reader :token, :state, :node
+
+    def initialize(message, node)
+      @token = :tIDENTIFIER
+      @node = node
+      super(message)
+    end
+  end
 
   RULES = <%= rules.select { |rule| rule.fetch("status") == "unsupported" }.inspect %>.to_h do |rule|
     [rule.fetch("id"), [rule.fetch("rule"), rule.fetch("line")].freeze]
@@ -158,6 +169,7 @@ class Builder
       parameters = body.parameters
       implicit_names = []
       if parameters.is_a?(AST::BlockParameters) && parameters.kind == :none
+        reject_implicit_parameters(body.body) if body.explicit_parameters
         implicit_names = implicit_block_parameter_names(body.body, body.outer_local_names)
         unless implicit_names.empty?
           parameters = AST::BlockParameters.new(:required, implicit_names.freeze)
@@ -170,10 +182,11 @@ class Builder
     end
   end
 
+  # `parameters` is nil for a block without a parameter list, unlike `{ || }`.
   def block_body(parameters, body, style = nil)
     outer_local_names = local?(:it) ? [:it].freeze : [].freeze
     end_scope
-    BlockBody.new(parameters, body_nodes(body), outer_local_names, style)
+    BlockBody.new(parameters || begin_block_parameters(nil), !parameters.nil?, body_nodes(body), outer_local_names, style)
   end
 
   def begin_block_parameters(value, locals = nil)
@@ -247,8 +260,24 @@ class Builder
   end
 
   def implicit_block_parameter_names(value, outer_local_names = [])
+    names = implicit_parameter_reads(value).map(&:name).uniq - outer_local_names
+    it_parameter = names.include?(:it) ? [:"<it>"] : []
+    maximum = (names - [:it]).map { |name| name.to_s.delete_prefix("_").to_i }.max
+    it_parameter + (maximum ? (1..maximum).map { |index| "_#{index}".to_sym } : [])
+  end
+
+  # An explicit parameter list rules out implicit parameters, even if it is empty.
+  def reject_implicit_parameters(body)
+    read = implicit_parameter_reads(body).first
+    return unless read
+
+    raise InvalidSyntax.new("`#{read.name}` is not allowed with an explicit parameter list", read)
+  end
+
+  # Reads of `it` and `_1` to `_9` that belong to the block or lambda itself.
+  def implicit_parameter_reads(value)
     implicit_it = <%= runtime.fetch("implicit_it", true) %>
-    numbered = []
+    reads = []
     visit = lambda do |current|
       case current
       when Array
@@ -257,10 +286,8 @@ class Builder
         return unless data_node?(current)
 
         type = current.class.name.split("::").last
-        if implicit_it && type == "BareCall" && current.name == :it && !outer_local_names.include?(:it)
-          numbered << :it
-        elsif type == "BareCall" && current.name.to_s.match?(/\A_[1-9][0-9]*\z/)
-          numbered << current.name.to_s.delete_prefix("_").to_i
+        if type == "BareCall"
+          reads << current if implicit_it && current.name == :it || current.name.to_s.match?(/\A_[1-9]\z/)
         elsif type == "BlockCall"
           visit.call(current.call)
         elsif !["Def", "SingletonMethodDef", "Lambda", "ClassDef", "ModuleDef", "SingletonClassDef"].include?(type)
@@ -269,10 +296,7 @@ class Builder
       end
     end
     visit.call(value)
-    it_parameter = numbered.include?(:it) ? [:"<it>"] : []
-    indexes = numbered.grep(Integer)
-    maximum = indexes.max
-    it_parameter + (maximum ? (1..maximum).map { |index| "_#{index}".to_sym } : [])
+    reads
   end
 
   def rewrite_implicit_block_parameter_reads(value, implicit_names)
@@ -557,10 +581,11 @@ class Builder
     rest.first.is_a?(AST::When) ? [when_node] + rest : [when_node, rest]
   end
 
+  # Parameters in parentheses. An empty list is `[]`, and nil without parentheses.
   def lambda_parameters(parameters, locals)
     Array(locals).each { |name| declare_local(name) }
     names = Array(locals).freeze
-    return parameters if names.empty?
+    return parameters || [].freeze if names.empty?
 
     parameter_list(parameters, [AST::BlockParameters.new(:locals, names)])
   end
@@ -568,7 +593,9 @@ class Builder
   def lambda_node(arguments, body)
     parameter_names = lambda_parameter_names(arguments)
     implicit_names = []
-    if parameter_names.empty?
+    if arguments == [] || arguments.is_a?(AST::BlockParameters) && arguments.kind == :locals
+      reject_implicit_parameters(body)
+    elsif parameter_names.empty?
       implicit_names = implicit_block_parameter_names(body, local?(:it) ? [:it] : [])
       unless implicit_names.empty?
         arguments = implicit_names

@@ -458,7 +458,7 @@
    449 => ["ported", "(@builder.append_block_rest([], $1) + Array($2)).freeze"],
    450 => ["ported", "@builder.parameter_list(@builder.append_block_rest([], $1, $3), $4)"],
    451 => ["ported", "@builder.parameter_list($1)"],
-   452 => ["ported", "@builder.begin_block_parameters(nil, nil)"],
+   452 => ["empty", "nil"],
    453 => ["pass_through", "$1"],
    454 => ["ported", "@builder.begin_block_parameters(nil, $2)"],
    455 => ["ported", "@builder.begin_block_parameters($2, $3)"],

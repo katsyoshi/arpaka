@@ -59,6 +59,10 @@ class LocationIndex
     location(*offsets.take(2)) if offsets
   end
 
+  def node_location(node)
+    location(*@ranges[node]) if @ranges[node]
+  end
+
   def finish(ast)
     @ranges[ast] = [0, @length]
     locations = {}.compare_by_identity
