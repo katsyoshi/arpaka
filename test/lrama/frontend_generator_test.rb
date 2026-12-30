@@ -206,17 +206,20 @@ class FrontendGeneratorTest < Test::Unit::TestCase
     end
   end
 
-  test "preprocesses id.def inside a Ruby Box" do
-    source = "%token RUBY_TOKEN(tIDENTIFIER) RUBY_TOKEN(tINTEGER)\n%token RUBY_TOKEN(tUNKNOWN)\n"
-    Dir.mktmpdir do |directory|
-      id_def = File.join(directory, "id.def")
-      File.write(id_def, '{ token_op: [["identifier", "", "tIDENTIFIER", 1], ["integer", "", "tINTEGER", 2]] }')
-      assert_equal("%token 1 2\n%token RUBY_TOKEN(tUNKNOWN)\n",
-        Arpaka::Ruby::Grammar.preprocess(source, id_def))
-    end
+  test "removes the token IDs of CRuby from token declarations" do
+    source = "%token tPOW RUBY_TOKEN(POW) \"**\"\n%token <id> tANDDOT\tRUBY_TOKEN(ANDDOT) \"&.\"\nRUBY_TOKEN(POW)\n"
+    assert_equal("%token tPOW  \"**\"\n%token <id> tANDDOT\t \"&.\"\nRUBY_TOKEN(POW)\n",
+      Arpaka::Ruby::Grammar.remove_token_ids(source))
   end
 
-  test "generates from parse.y by preserving token names" do
+  test "generates the same parser from a source tree and from parse.y" do
+    tree = Arpaka.generate(ruby_source: RUBY_SOURCE)
+    file = Arpaka.generate(parse_y: File.join(RUBY_SOURCE, "parse.y"))
+    profile = /^# Ruby source profile: .*$/
+    assert_equal(tree.sub(profile, ""), file.sub(profile, ""))
+  end
+
+  test "generates from parse.y without the source tree" do
     source = Arpaka.generate(parse_y: File.join(RUBY_SOURCE, "parse.y"), class_name: "StandaloneRuby")
     assert_include(source, "class StandaloneRuby")
     assert_include(source, "Ruby source profile: parse.y only")

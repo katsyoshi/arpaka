@@ -603,7 +603,7 @@ module Compatibility
         [name, Digest::SHA256.hexdigest(JSON.generate(pairs))]
       end
       inputs = if @ruby_source
-        %w[parse.y defs/id.def COPYING BSDL].to_h do |relative|
+        %w[parse.y COPYING BSDL].to_h do |relative|
           [relative, Digest::SHA256.file(File.join(@ruby_source, relative)).hexdigest]
         end
       else

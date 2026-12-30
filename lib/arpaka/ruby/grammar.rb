@@ -22,8 +22,7 @@ module Arpaka::Ruby::Grammar
     vendor = File.expand_path(ruby_source)
     manifest = JSON.parse(File.read(File.join(__dir__, "source.json")))
     raise ::Arpaka::Error, "Unexpected upstream revision" unless manifest.fetch("revision") == REVISION
-    source = preprocess(File.read(File.join(vendor, "parse.y")),
-      File.join(vendor, "defs/id.def"))
+    source = remove_token_ids(File.read(File.join(vendor, "parse.y")))
     grammar = parse(source, File.join(vendor, "parse.y"))
     profile = ::Arpaka::Ruby::Profile.select(grammar)
     profile.fetch("source_files", manifest.fetch("files")).each do |path, digest|
@@ -38,7 +37,7 @@ module Arpaka::Ruby::Grammar
 
   def self.load_parse_y(parse_y)
     path = File.expand_path(parse_y)
-    source = preprocess_names(File.read(path))
+    source = remove_token_ids(File.read(path))
     grammar = parse(source, path)
     [grammar, inventory(grammar)]
   end
@@ -55,31 +54,12 @@ module Arpaka::Ruby::Grammar
     inventory
   end
 
-  # Ruby's id.def is Ruby code. Evaluate it in a Box so its temporary locals,
-  # methods and constants cannot affect Arpaka or Lrama's process.
-  def self.preprocess(source, id_def)
-    box = ::Ruby::Box.new
-    ids = box.eval(File.read(id_def))
-    tokens = ids.fetch(:token_op).each_with_object({}) do |(_id, _op, token, id), result|
-      result[token] = id if token
-    end
-    return source unless tokens.any?
-
-    names = tokens.keys.map { |name| Regexp.escape(name) }.join("|")
-    token_pattern = /\bRUBY_TOKEN\((#{names})\)\s*(?=\s)/
+  # `RUBY_TOKEN(NAME)` is the ID that CRuby shares between a token and a method
+  # name. The Ruby lexer passes tokens by name, so Lrama can number them.
+  def self.remove_token_ids(source)
     source.lines.map do |line|
-      if line.start_with?("%token")
-        line.gsub(token_pattern) { tokens.fetch(Regexp.last_match(1)).to_s }
-      else
-        line
-      end
+      line.start_with?("%token") ? line.gsub(/\bRUBY_TOKEN\(\w+\)/, "") : line
     end.join
-  rescue KeyError, TypeError, SyntaxError => error
-    raise ::Arpaka::Error, "Ruby id.def preprocessing failed: #{error.message}"
-  end
-
-  def self.preprocess_names(source)
-    source.gsub(/\bRUBY_TOKEN\(([A-Za-z_][A-Za-z0-9_]*)\)/, '\\1')
   end
 
   def self.symbol_names(grammar)
