@@ -5,8 +5,9 @@ require "json"
 module Arpaka
   module Ruby
     module Profile
+      # A development snapshot of Ruby between 4.0 and 4.1, pinned in source.json.
       CURRENT = {
-        "name" => "ruby-4.0",
+        "name" => "ruby-4.1-dev",
         "actions" => ::Arpaka::Ruby::Actions::ACTIONS,
         # Rule numbers are stable only within one parse.y revision.  Keep
         # this Ruby 4.0-specific reduction keyed by its grammar signature so
@@ -98,6 +99,9 @@ module Arpaka
       def self.select(grammar)
         if grammar.rules.any? { |rule| rule.lhs.id.name == "f_endless_args" }
           ruby_4_1
+        elsif grammar.rules.any? { |rule| rule.lhs.id.name == "value_expr_command" } &&
+          grammar.rules.none? { |rule| rule.lhs.id.name == "f_empty_arg" }
+          ruby_4_0
         elsif grammar.rules.any? { |rule| rule.lhs.id.name == "value_expr_command" }
           CURRENT
         elsif grammar.rules.any? { |rule| rule.lhs.id.name == "top_compstmt" &&
@@ -111,22 +115,28 @@ module Arpaka
         end
       end
 
-      # Ruby 4.1 keeps most rules of 4.0 under other numbers. Take over the Actions
-      # of the rules with the same shape and add those that changed.
+      def self.ruby_4_0
+        @ruby_4_0 ||= derive("profiles/ruby_4_0.rb", "ruby-4.0")
+      end
+
       def self.ruby_4_1
-        @ruby_4_1 ||= begin
-          changes = load("profiles/ruby_4_1.rb", "ruby-4.1")
-          rules = JSON.parse(File.read(File.join(__dir__, "upstream_rules.json")))
-          shapes = shapes(rules)
-          inherited = rules.filter_map do |rule|
-            action = CURRENT.fetch("compatibility_actions")[[rule.fetch("lhs"), rule.fetch("rhs")]] ||
-              CURRENT.fetch("actions")[rule.fetch("id")]
-            [shapes.fetch(rule.fetch("id")), action] if action
-          end.to_h
-          CURRENT.merge(changes, "actions" => {}.freeze, "compatibility_actions" => {}.freeze,
-            "runtime" => CURRENT.fetch("runtime").merge(changes.fetch("runtime")).freeze,
-            "rules" => inherited.merge(changes.fetch("rules")).freeze).freeze
-        end
+        @ruby_4_1 ||= derive("profiles/ruby_4_1.rb", "ruby-4.1")
+      end
+
+      # The releases keep most rules of the shared Actions under other numbers. Take
+      # over the Actions of the rules with the same shape and add those that changed.
+      def self.derive(filename, name)
+        changes = load(filename, name)
+        rules = JSON.parse(File.read(File.join(__dir__, "upstream_rules.json")))
+        shapes = shapes(rules)
+        inherited = rules.filter_map do |rule|
+          action = CURRENT.fetch("compatibility_actions")[[rule.fetch("lhs"), rule.fetch("rhs")]] ||
+            CURRENT.fetch("actions")[rule.fetch("id")]
+          [shapes.fetch(rule.fetch("id")), action] if action
+        end.to_h
+        CURRENT.merge(changes, "actions" => {}.freeze, "compatibility_actions" => {}.freeze,
+          "runtime" => CURRENT.fetch("runtime").merge(changes.fetch("runtime")).freeze,
+          "rules" => inherited.merge(changes.fetch("rules")).freeze).freeze
       end
 
       # Rule ID to a key that does not depend on rule or mid-rule action numbers.

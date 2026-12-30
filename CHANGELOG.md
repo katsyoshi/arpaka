@@ -8,6 +8,10 @@
   AST as `while b; begin; a; end; end`. Other loops are still `Loop`. Code that
   handles `Loop` must also handle `PostTestLoop`.
 - Added a source profile for the Ruby 4.1 grammar.
+- Added a source profile for the grammar of the Ruby 4.0 releases, pinned to
+  v4.0.10. The profile called Ruby 4.0 until now targets a development revision
+  between 4.0 and 4.1: it accepts `def m(a,)` and `def m(&nil)`, which Ruby 4.0
+  rejects, and generation from the `parse.y` of a 4.0 release failed.
 - Frontends generated from the Ruby 4.1 grammar represent `f(a: 1)` with
   `KeywordArguments` and `f({a: 1})` with `HashLiteral`. Older profiles keep
   `HashLiteral` for both.

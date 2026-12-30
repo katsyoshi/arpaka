@@ -27,8 +27,9 @@ the `arpaka` executable directly.
 Generation requires either a Ruby source tree or a `parse.y` file. Arpaka
 does not download Ruby sources. The source-tree mode expects the files used by
 the selected source profile, including `parse.y`, `tool/id2token.rb`,
-`defs/id.def`, `COPYING`, and `BSDL`. The current profile is pinned to Ruby
-revision `37d60dd3241d5fdb10ca43f36077f5d556ae1b8d`; a different checkout may
+`defs/id.def`, `COPYING`, and `BSDL`. The profiles are pinned to Ruby v4.0.10,
+v4.1.0 and the development revision
+`37d60dd3241d5fdb10ca43f36077f5d556ae1b8d` between them; a different checkout may
 produce checksum warnings or fail generation.
 
 The generated frontend is a single Ruby file. At runtime it needs Ruby 4.0 or
