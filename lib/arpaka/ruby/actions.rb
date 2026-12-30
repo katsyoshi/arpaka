@@ -529,7 +529,7 @@ module Arpaka::Ruby::Actions
     456 => ["empty", "nil"], 458 => ["pass_through", "$1"],
     461 => ["empty", "nil"], 474 => ["pass_through", "$1"],
     477 => ["pass_through", "$1"], 478 => ["pass_through", "$1"],
-    479 => ["ported", "@builder.begin_block_parameters(nil, nil)"],
+    479 => ["empty", "nil"],
     480 => ["pass_through", "$1"], 482 => ["empty", "nil"],
     483 => ["pass_through", "$1"], 484 => ["pass_through", "$1"],
     486 => ["pass_through", "$1"], 489 => ["pass_through", "$1"],

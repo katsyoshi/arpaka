@@ -198,6 +198,8 @@ so its generated Ruby file is larger than the default detailed frontend.
 Generated frontends raise these generated error classes:
 
 - `MyRubyParser::ParseError` for syntax errors; it exposes `token` and `state`.
+  `state` is nil when the grammar accepts the code but Ruby does not, as in
+  `->() { it }`.
 - `MyRubyParser::UnsupportedSyntax` for an upstream grammar rule that is not
   mapped; it exposes `rule` and `upstream line` information.
 - `MyRubyParser::LexerError` for lexer failures; it includes filename, line,

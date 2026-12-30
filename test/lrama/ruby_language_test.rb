@@ -1849,6 +1849,44 @@ class ArpakaTest < Test::Unit::TestCase
     end
   end
 
+  test "a byte order mark is not part of the source" do
+    {
+      "\uFEFFa = 1" => "a = 1",
+      "\uFEFF__END__\n123" => "",
+      "\uFEFF__END__" => "",
+      "\uFEFF__END__\r\n123" => "",
+      "\uFEFF" => "",
+      "\uFEFF=begin\na\n=end\nb" => "b",
+      "\uFEFF# coding: euc-jp\n__ENCODING__" => "# coding: euc-jp\n__ENCODING__",
+      # `__END__` is an ordinary name unless it is alone on its line.
+      "\uFEFF __END__\nz" => " __END__\nz",
+      "\uFEFF__END__ x" => "__END__ x",
+    }.each do |source, plain|
+      assert_equal(GeneratedRubyFrontend.parse(plain), GeneratedRubyFrontend.parse(source), source.inspect)
+    end
+    assert_empty(GeneratedRubyFrontend.parse("\uFEFF__END__\n123").statements)
+  end
+
+  test "a byte order mark after the start of the source belongs to a name" do
+    { "\uFEFF\uFEFFa" => :"\uFEFFa", "\n\uFEFFa" => :"\uFEFFa", "a\uFEFF" => :"a\uFEFF" }.each do |source, name|
+      assert_equal([AST::BareCall.new(name)], GeneratedRubyFrontend.parse(source).statements, source.inspect)
+    end
+  end
+
+  test "implicit parameters are errors with an explicit empty parameter list" do
+    [
+      "->() { it }", "->() { _1 }", "->() do it end", "->(;x) { it }", "->() { it; it = 1 }",
+      "->() { x(it) + _2 }", "->() { \"\#{it}\" }", "->() { it.a { it } }",
+      "proc { || it }", "proc { || _1 }", "proc { | | it }", "proc { |;x| it }", "proc do || it end",
+      "a.b(1) { || it }", "super { || _1 }",
+    ].each do |source|
+      assert_raise(SyntaxError, source) { RubyVMReference.parse(source) }
+      error = assert_raise(GeneratedRubyFrontend::ParseError, source) { GeneratedRubyFrontend.parse(source) }
+      assert_match(/\A`(it|_[12])` is not allowed with an explicit parameter list\z/, error.message)
+      assert_equal(:tIDENTIFIER, error.token)
+    end
+  end
+
   # A Ractor may read a constant only when its value is frozen all the way down.
   test "lexer constants can be read from a Ractor" do
     lexer = GeneratedRubyFrontend.const_get(:Lexer, false)

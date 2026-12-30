@@ -58,6 +58,9 @@ class Ruby34ProfileTest < Test::Unit::TestCase
 
     block = frontend.parse("foo { it }").statements.first
     assert_equal([:"<it>"], block.parameters.value)
+    ["->() { it }", "->() { _1 }", "proc { || it }"].each do |source|
+      assert_raise(frontend::ParseError, source) { frontend.parse(source) }
+    end
   end
 
   test "Ruby 3.4 syntax agrees with RubyVM" do

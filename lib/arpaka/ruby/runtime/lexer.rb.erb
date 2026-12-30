@@ -284,6 +284,9 @@ class Lexer
     "=>" => :tASSOC, "->" => :tLAMBDA, "[]" => :tAREF, "[]=" => :tASET
   }.freeze
 
+  BYTE_ORDER_MARK = "\xEF\xBB\xBF".b.freeze
+  private_constant :BYTE_ORDER_MARK
+
   attr_writer :nested
 
   def initialize(source, filename: "(ruby)", initial_line: 1, track_offsets: false, record_history: false)
@@ -297,9 +300,11 @@ class Lexer
     @source_encoding = source_encoding_for(source)
     @source = source.b
     @filename = filename
-    @index = 0
+    # Positions count the bytes of the source, including a byte order mark.
+    @source_start = @source.start_with?(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK.bytesize : 0
+    @index = @source_start
     @line = initial_line
-    @column = 0
+    @column = @source_start
     @previous_previous = nil
     @previous = nil
     @previous_value = nil
@@ -316,6 +321,7 @@ class Lexer
     lines.each_with_index do |line, index|
       next if index == 1 && !lines.first.start_with?("#!")
 
+      line = line.delete_prefix("\uFEFF") if index.zero?
       match = line.match(/\A[ \t]*#.*?(?:coding|encoding)\s*[:=]\s*([A-Za-z0-9._-]+)/i)
       next unless match
 
@@ -502,7 +508,7 @@ class Lexer
 
   # `=begin` and `=end` must start a line.
   def embedded_document?(position, marker = "=begin")
-    @source.getbyte(position) == 61 && (position.zero? || @source.getbyte(position - 1) == 10) &&
+    @source.getbyte(position) == 61 && line_start?(position) &&
       @source.byteslice(position, marker.bytesize) == marker &&
       [nil, 0, 4, 9, 10, 11, 12, 13, 26, 32].include?(@source.getbyte(position + marker.bytesize))
   end
@@ -1672,9 +1678,11 @@ class Lexer
 
   # `__END__` must be alone on its line, without blanks around it.
   def end_data_marker?(start)
-    return false unless start.zero? || @source.getbyte(start - 1) == 10
+    line_start?(start) && (byte.nil? || byte == 10 || (byte == 13 && byte(1) == 10))
+  end
 
-    byte.nil? || byte == 10 || (byte == 13 && byte(1) == 10)
+  def line_start?(position)
+    position == @source_start || @source.getbyte(position - 1) == 10
   end
 
   def heredoc_or_operator(start)

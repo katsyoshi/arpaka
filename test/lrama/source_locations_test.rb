@@ -41,6 +41,30 @@ class SourceLocationsTest < Test::Unit::TestCase
         error.location.start_line, error.location.start_column])
   end
 
+  test "ranges count a byte order mark" do
+    source = "\uFEFFa = 1\nb"
+    result = GeneratedRubyFrontend.parse_with_locations(source)
+    first, second = result.ast.statements.map { |node| result.location(node) }
+
+    assert_equal([3, 8, 1, 3], [first.start_offset, first.end_offset, first.start_line, first.start_column])
+    assert_equal([9, 10, 2, 0], [second.start_offset, second.end_offset, second.start_line, second.start_column])
+    assert_equal([0, source.bytesize], [result.location.start_offset, result.location.end_offset])
+
+    error = assert_raise(GeneratedRubyFrontend::LexerError) { GeneratedRubyFrontend.parse("\uFEFF\"a") }
+    assert_match(/:1:5: /, error.message)
+  end
+
+  test "reports an implicit parameter where it is read" do
+    ["x\n->() { a; it }", "x\nproc { || it }"].each do |source|
+      error = assert_raise(GeneratedRubyFrontend::ParseError) do
+        GeneratedRubyFrontend.parse_with_locations(source, filename: "broken.rb")
+      end
+      offset = source.index("it")
+      assert_equal([offset, offset + 2, 2], [error.location.start_offset, error.location.end_offset, error.location.start_line])
+      assert_match(/\Abroken\.rb:2:\d+: `it` is not allowed/, error.message)
+    end
+  end
+
   test "reports an unexpected heredoc at its header" do
     error = assert_raise(GeneratedRubyFrontend::ParseError) do
       GeneratedRubyFrontend.parse_with_locations("def f(<<~E)\nx\nE\nend")

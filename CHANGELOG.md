@@ -23,6 +23,11 @@
   braces in the default values of lambda parameters.
 - Fixed `__END__` on the first line, which raised `NoMethodError`, and code that
   was dropped after an `__END__` that is not alone on its line.
+- Fixed a UTF-8 byte order mark at the start of a source, which became part of the
+  first name and hid `__END__`, `=begin` and an encoding comment after it.
+- Fixed `it` and `_1` in a block or lambda with an explicit empty parameter list, as
+  in `->() { it }` and `proc { || it }`. They are now a `ParseError`, as in Ruby.
+- Fixed names such as `_10` being read as numbered parameters.
 - Fixed symbols followed by `=>` without a space, as in `{:a=>1}`.
 - Fixed a leading splat before keywords in an array and before `...`, as in
   `[*a, b: 1]` and `g(*a, ...)`.
