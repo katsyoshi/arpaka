@@ -147,8 +147,8 @@ to the application; even `1 / 0` produces a tree without performing division.
 
 ### Generating a Ruby frontend
 
-Provide a Ruby source tree containing `parse.y`, `tool/id2token.rb`,
-`defs/id.def`, `COPYING` and `BSDL`. Arpaka does not download Ruby sources.
+Provide a Ruby source tree containing `parse.y`, `COPYING` and `BSDL`.
+Arpaka does not download Ruby sources.
 The source profiles target ruby/ruby v4.0.10, v4.1.0 and the development revision
 `37d60dd3241d5fdb10ca43f36077f5d556ae1b8d` between them, which was the only one
 before Arpaka 2.2.0; other revisions are not automatically supported. Input
@@ -169,9 +169,8 @@ Existing output files are preserved unless `--force` is supplied. A failed
 generation leaves the previous file intact. The output includes its source
 profile, generator version and copyright/license notices.
 
-When only `parse.y` is available, Arpaka can replace its `RUBY_TOKEN(NAME)`
-declarations with token names and generate a frontend without the rest of the
-Ruby source tree:
+When only `parse.y` is available, Arpaka can generate the same parser without
+the rest of the Ruby source tree:
 
 ```sh
 RUBY_BOX=1 bundle exec arpaka generate \
@@ -180,8 +179,9 @@ RUBY_BOX=1 bundle exec arpaka generate \
   --output lib/my_library/ruby_parser.rb
 ```
 
-This mode embeds Arpaka's own license notices. The `--ruby-source` mode remains
-the compatibility-preserving path when the Ruby source tree is available.
+This mode embeds Arpaka's own copy of the license notices and does not check the
+input against the recorded checksums. Prefer `--ruby-source` when the Ruby source
+tree is available.
 
 The experimental sample plugin demonstrates the plugin command shape. It is
 selected by the first command argument and runs in its own Ruby Box; the host

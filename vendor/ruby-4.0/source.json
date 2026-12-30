@@ -3,8 +3,6 @@
   "repository": "https://github.com/ruby/ruby",
   "files": {
     "parse.y": "c06c3f7661a4373f593e0b87b4836205cfd3ceeaede6aa7ad15f94b169b0ddad",
-    "tool/id2token.rb": "bf7eef9acc93fe2b5c9207f8c5b4e44670a0ba51ee87f0508d2297a5c71be714",
-    "defs/id.def": "42af6c177b67f821434bc1dc28ed3bb9f811649c79f9930251afcc4ff8864938",
     "COPYING": "4ebe48076b3ee165fbb9350aa8a9552f8043c8ed8a7edca2089133d33c1ea45f",
     "BSDL": "36a9a6e7347214bbba599a412617204e65bff065dcbe5c46f5cb454c80de9eb0"
   }

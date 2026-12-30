@@ -26,8 +26,7 @@ the `arpaka` executable directly.
 
 Generation requires either a Ruby source tree or a `parse.y` file. Arpaka
 does not download Ruby sources. The source-tree mode expects the files used by
-the selected source profile, including `parse.y`, `tool/id2token.rb`,
-`defs/id.def`, `COPYING`, and `BSDL`. The profiles are pinned to Ruby v4.0.10,
+the selected source profile: `parse.y`, `COPYING`, and `BSDL`. The profiles are pinned to Ruby v4.0.10,
 v4.1.0 and the development revision
 `37d60dd3241d5fdb10ca43f36077f5d556ae1b8d` between them; a different checkout may
 produce checksum warnings or fail generation.
@@ -222,7 +221,7 @@ RUBY_BOX=1 bundle exec arpaka generate \
   --output lib/my_library/ruby_parser.rb
 ```
 
-The `parse.y`-only mode uses Arpaka's token-name preprocessing:
+The `parse.y`-only mode does not need the rest of the Ruby source tree:
 
 ```sh
 RUBY_BOX=1 bundle exec arpaka generate \

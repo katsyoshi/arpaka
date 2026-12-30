@@ -6,8 +6,6 @@
  "source_revision" => "149c31e378308005379fb8ccaf649426ebb7a5e1",
  "source_files" => {
    "parse.y" => "7b99f33b8a1e93283ecd325b9124e1bcb2ab28263ab464c06b06d6f7ff1428c5",
-   "tool/id2token.rb" => "bf7eef9acc93fe2b5c9207f8c5b4e44670a0ba51ee87f0508d2297a5c71be714",
-   "defs/id.def" => "5640c7987dd04c657471ad5d149abd8b8f5cd05de7a55ee347b006702623fd1d",
    "COPYING" => "4ebe48076b3ee165fbb9350aa8a9552f8043c8ed8a7edca2089133d33c1ea45f",
    "BSDL" => "36a9a6e7347214bbba599a412617204e65bff065dcbe5c46f5cb454c80de9eb0"
  },
