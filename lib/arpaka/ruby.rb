@@ -5,7 +5,7 @@ require_relative "ruby/class_name_parser"
 module Arpaka
   module Ruby
     def self.generate(ruby_source: nil, parse_y: nil, class_name: "RubyParser", ast_type: :detailed)
-      Generator.new.generate(ruby_source: ruby_source, parse_y: parse_y, class_name: class_name,
+      ::Arpaka::Plugins.generate("ruby", source_dir: ruby_source, file: parse_y, class_name: class_name,
         ast_type: ast_type)
     end
 

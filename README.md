@@ -158,7 +158,7 @@ raises `UnsupportedSyntax` when it parses code that uses such a rule.
 
 ```sh
 RUBY_BOX=1 bundle exec arpaka generate \
-  --ruby-source /path/to/ruby \
+  --source-dir /path/to/ruby \
   --class-name MyRubyParser \
   --output lib/my_library/ruby_parser.rb
 ```
@@ -174,26 +174,27 @@ When only `parse.y` is available, Arpaka can generate the same parser without
 the rest of the Ruby source tree:
 
 ```sh
-RUBY_BOX=1 bundle exec arpaka generate \
-  --parse-y /path/to/parse.y \
+RUBY_BOX=1 bundle exec arpaka ruby generate /path/to/parse.y \
   --class-name MyRubyParser \
   --output lib/my_library/ruby_parser.rb
 ```
 
 This mode embeds Arpaka's own copy of the license notices and does not check the
-input against the recorded checksums. Prefer `--ruby-source` when the Ruby source
+input against the recorded checksums. Prefer `--source-dir` when the Ruby source
 tree is available.
 
-The experimental sample plugin demonstrates the plugin command shape. It is
-selected by the first command argument and runs in its own Ruby Box; the host
-process writes the generated source:
+The `custom` frontend generates a parser from your own grammar with Ruby actions,
+like `Lrama::Ruby.generate`:
 
 ```sh
-RUBY_BOX=1 bundle exec arpaka sample generate \
-  -y /path/to/parser.y \
-  -c MyParser \
-  -o lib/my_library/parser.rb
+RUBY_BOX=1 bundle exec arpaka custom generate /path/to/parser.y \
+  --class-name MyParser \
+  --output lib/my_library/parser.rb
 ```
+
+The forms from before Arpaka 2.3 (`arpaka generate --ruby-source DIR`,
+`arpaka generate --parse-y FILE` and `arpaka sample generate -y FILE`) still work
+and will be removed in Arpaka 3.0.
 
 The consumer only needs the generated file and Ruby 4.0 or later:
 
