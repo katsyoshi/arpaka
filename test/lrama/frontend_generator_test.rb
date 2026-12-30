@@ -12,6 +12,29 @@ require "stringio"
 require "erb"
 
 class FrontendGeneratorTest < Test::Unit::TestCase
+  include CapturedWarnings
+
+  def recorded_grammars
+    [RUBY_SOURCE, RUBY_4_0_SOURCE, RUBY_4_1_SOURCE].map { |source| File.join(source, "parse.y") } +
+      %w[ruby_3_3 ruby_3_4].map { |name| ExternalSources.path(name) || omit("Run rake test:sources") }
+  end
+
+  # Adds a rule before the others of `expr` and exchanges those of `and` and `or`.
+  def generate_with_exchanged_rules(path)
+    lines = File.readlines(path)
+    first = lines.index { |line| line.start_with?("expr") && line.include?(": command_call") }
+    conjunction = (first...lines.length).find { |index| lines[index].include?("keyword_and") }
+    disjunction = (conjunction...lines.length).find { |index| lines[index].include?("keyword_or") }
+    following = (disjunction + 1...lines.length).find { |index| lines[index].lstrip.start_with?("|") }
+    changed = lines[0..first] + ["| keyword_BEGIN keyword_END\n"] + lines[first + 1...conjunction] +
+      lines[disjunction...following] + lines[conjunction...disjunction] + lines[following..]
+    Dir.mktmpdir do |directory|
+      changed_path = File.join(directory, "parse.y")
+      File.write(changed_path, changed.join)
+      capture_warnings { Arpaka.generate(parse_y: changed_path) }
+    end
+  end
+
   def generated_source
     self.class.instance_variable_get(:@source) ||
       self.class.instance_variable_set(:@source,
@@ -203,6 +226,44 @@ class FrontendGeneratorTest < Test::Unit::TestCase
       FileUtils.cp_r(File.join(RUBY_SOURCE, "."), directory)
       File.open(File.join(directory, "parse.y"), "a") { |file| file.puts("/* changed */") }
       assert_nothing_raised { Arpaka.generate(ruby_source: directory) }
+    end
+  end
+
+  test "Actions follow their rules when the grammar has other rule numbers" do
+    recorded_grammars.each do |path|
+      source, warnings = generate_with_exchanged_rules(path)
+      namespace = Module.new
+      namespace.module_eval(source)
+      ast = namespace::RubyParser::AST
+      operands = [ast::BareCall.new(:a), ast::BareCall.new(:b)]
+      assert_equal([ast::Binary.new(:and, *operands)], namespace::RubyParser.parse("a and b").statements, path)
+      assert_equal([ast::Binary.new(:or, *operands)], namespace::RubyParser.parse("a or b").statements, path)
+      assert_equal([ast::Unary.new(:!, operands.first)], namespace::RubyParser.parse("not a").statements, path)
+      assert_equal(1, warnings.lines.grep(/no Action for the rule `expr: .*BEGIN.*END/).length, warnings)
+      error = assert_raise(namespace::RubyParser::UnsupportedSyntax) { namespace::RubyParser.parse("BEGIN END") }
+      assert_match(/\Aexpr: .*BEGIN.*END/, error.rule)
+    end
+  end
+
+  test "recorded grammars have an Action or a known gap for every rule" do
+    recorded_grammars.each do |path|
+      source, warnings = capture_warnings { Arpaka.generate(parse_y: path) }
+      assert_empty(warnings, path)
+      namespace = Module.new
+      namespace.module_eval(source)
+      ["$1 += 2", "$1 += foo 2"].each do |code|
+        assert_raise(namespace::RubyParser::UnsupportedSyntax, path) { namespace::RubyParser.parse(code) }
+      end
+    end
+  end
+
+  test "recorded rules are those of the recorded grammars" do
+    { "ruby_3_3" => "ruby-3.3", "ruby_3_4" => "ruby-3.4" }.each do |name, profile_name|
+      path = ExternalSources.path(name) || omit("Run rake test:sources")
+      profile = Arpaka::Ruby::Profile.send(:load, "profiles/#{name}.rb", profile_name)
+      recorded = JSON.parse(File.read(File.expand_path("../../lib/arpaka/ruby/#{profile.fetch("recorded_rules")}", __dir__)))
+      _, inventory = Arpaka::Ruby::Grammar.load_parse_y(path)
+      assert_equal(inventory.map { |rule| rule.slice("id", "lhs", "rhs") }, recorded, name)
     end
   end
 

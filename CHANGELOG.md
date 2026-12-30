@@ -26,6 +26,11 @@
 - Fixed invalid numbers such as `1__0` and `1_` being accepted. Literals that mix
   incompatible encodings now raise `LexerError` instead of
   `Encoding::CompatibilityError`.
+- Fixed the Actions of a changed `parse.y`. With the development, 3.3 and 3.4
+  profiles, rules with other numbers than in the recorded grammar got the Action
+  of another rule. Rules without an Action are now reported by the generator.
+- Fixed `KeyError` instead of `UnsupportedSyntax` for `$1 += 2` in frontends
+  generated from Ruby 4.1.
 - Generation no longer needs `tool/id2token.rb` and `defs/id.def`. A Ruby source
   tree now needs `parse.y`, `COPYING` and `BSDL`.
 - Removed 23 unused tokens from frontends generated with `--parse-y`.

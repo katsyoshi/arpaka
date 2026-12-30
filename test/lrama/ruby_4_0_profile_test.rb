@@ -9,6 +9,8 @@ require_relative "../rubyvm_compatibility_helper"
 require_relative "../syntax_compatibility_helper"
 
 class Ruby40ProfileTest < Test::Unit::TestCase
+  include CapturedWarnings
+
   # Forms whose rules differ between the 4.0 releases and `vendor/ruby`.
   CHANGED_SOURCES = [
     "END { a }",
@@ -74,12 +76,9 @@ class Ruby40ProfileTest < Test::Unit::TestCase
     profile = Arpaka::Ruby::Profile.ruby_4_0
     assert_equal(manifest.values_at("revision", "files"), profile.values_at("source_revision", "source_files"))
 
-    original, $stderr = $stderr, StringIO.new
-    generated = Arpaka.generate(ruby_source: RUBY_4_0_SOURCE, class_name: "RecordedFrontend")
-    assert_equal("", $stderr.string)
+    generated, warnings = capture_warnings { Arpaka.generate(ruby_source: RUBY_4_0_SOURCE, class_name: "RecordedFrontend") }
+    assert_equal("", warnings)
     assert_include(generated, "# Ruby source profile: v4_0_10\n")
-  ensure
-    $stderr = original
   end
 
   test "Ruby 4.0 agrees with RubyVM" do

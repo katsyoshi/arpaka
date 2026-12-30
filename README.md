@@ -153,7 +153,8 @@ The source profiles target ruby/ruby v4.0.10, v4.1.0 and the development revisio
 `37d60dd3241d5fdb10ca43f36077f5d556ae1b8d` between them, which was the only one
 before Arpaka 2.2.0; other revisions are not automatically supported. Input
 checksums and expanded rule mappings are checked before applying Actions. Changed
-input files are reported, and generation stops when a changed rule has no Action.
+input files are reported, and so are rules without an Action. The generated frontend
+raises `UnsupportedSyntax` when it parses code that uses such a rule.
 
 ```sh
 RUBY_BOX=1 bundle exec arpaka generate \

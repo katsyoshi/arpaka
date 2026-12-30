@@ -1,4 +1,5 @@
 {"name" => "ruby-3.4",
+ "recorded_rules" => "profiles/ruby_3_4_rules.json",
  "source_revision" => "76cca827ab52ab1d346a728f068d5b8da3e2952b",
  "source_sha256" => "c3b4893af679eaeb5688d615cbfff0459a42077776a49df5d9514187cb56b1ec",
  "runtime" => {

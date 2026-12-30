@@ -34,10 +34,13 @@ module Arpaka::Ruby
       actions = ::Arpaka::Ruby::Profile.actions(profile, @inventory)
       metadata = @inventory.to_h { |rule| [rule.fetch("id"), rule] }
       rules = @grammar.rules.reject(&:initial_rule?)
+      warn_missing_actions(rules.reject { |rule| actions[rule.id] }, metadata)
       rules.each do |rule|
         rhs = rule.rhs.empty? ? "%empty" : rule.rhs.map(&name).join(" ")
         precedence = rule.precedence_sym ? " %prec #{name.call(rule.precedence_sym)}" : ""
-        expression = actions[rule.id]&.last || "@builder.unsupported(#{rule.id})"
+        classification, expression = actions[rule.id]
+        # The ID in the Action belongs to the recorded grammar.
+        expression = "@builder.unsupported(#{rule.id})" if classification.nil? || classification == "unsupported"
         lines << "/* upstream parse.y:#{metadata.fetch(rule.id).fetch('line')}: #{rule.as_comment} */"
         lines << "#{name.call(rule.lhs)}: #{rhs}#{precedence} { $$ = #{expression} };"
       end
@@ -50,6 +53,15 @@ module Arpaka::Ruby
       { "parse.y" => source, "rules.json" => JSON.pretty_generate(compact) + "\n",
         "runtime" => profile.fetch("runtime", {}),
         "source_profile" => profile.fetch("source_tag", revision) }
+    end
+
+    private
+
+    def warn_missing_actions(rules, metadata)
+      rules.each do |rule|
+        warn "Arpaka: parse.y:#{metadata.fetch(rule.id).fetch("line")}: no Action for the rule " \
+          "`#{rule.as_comment}`; the generated frontend raises UnsupportedSyntax for it."
+      end
     end
   end
 end

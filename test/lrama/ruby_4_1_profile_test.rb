@@ -10,6 +10,8 @@ require_relative "../rubyvm_compatibility_helper"
 require_relative "../syntax_compatibility_helper"
 
 class Ruby41ProfileTest < Test::Unit::TestCase
+  include CapturedWarnings
+
   # Forms whose rules changed in Ruby 4.1. Older versions of Ruby parse them too.
   CHANGED_SOURCES = [
     "begin; a; rescue; b; else; c; ensure; d; end",
@@ -95,12 +97,9 @@ class Ruby41ProfileTest < Test::Unit::TestCase
     profile = Arpaka::Ruby::Profile.ruby_4_1
     assert_equal(manifest.values_at("revision", "files"), profile.values_at("source_revision", "source_files"))
 
-    original, $stderr = $stderr, StringIO.new
-    generated = Arpaka.generate(ruby_source: RUBY_4_1_SOURCE, class_name: "RecordedFrontend")
-    assert_equal("", $stderr.string)
+    generated, warnings = capture_warnings { Arpaka.generate(ruby_source: RUBY_4_1_SOURCE, class_name: "RecordedFrontend") }
+    assert_equal("", warnings)
     assert_include(generated, "# Ruby source profile: v4_1_0\n")
-  ensure
-    $stderr = original
   end
 
   test "Ruby 4.1 agrees with RubyVM" do
