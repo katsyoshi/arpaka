@@ -451,6 +451,55 @@ class ArpakaTest < Test::Unit::TestCase
     assert_equal([1, 2], tree.statements.map { |statement| statement.value.value })
   end
 
+  test "__LINE__ in a heredoc is the line of its body" do
+    tree = GeneratedRubyFrontend.parse("a\nb <<~A\n  c\n  \#{__LINE__}\nA\n")
+    assert_equal(["c\n", literal(4), "\n"], tree.statements.last.arguments.first.parts)
+  end
+
+  test "the sign of a numeric literal binds tighter than a method call" do
+    [:+, :-].each do |sign|
+      signed = AST::Unary.new(sign, literal(2))
+      assert_equal(signed, GeneratedRubyFrontend.parse("#{sign}2").statements.first)
+      assert_equal(AST::ReceiverCall.new(signed, :".", :abs, []), GeneratedRubyFrontend.parse("#{sign}2.abs").statements.first)
+    end
+    assert_equal(AST::Binary.new(:"**", AST::Unary.new(:+, literal(2)), literal(3)),
+      GeneratedRubyFrontend.parse("+2 ** 3").statements.first)
+  end
+
+  test "numeric literals keep the type of their parts" do
+    {"3i" => 3i, "3.0i" => 3.0i, "42ri" => 42ri, "1.2ri" => 1.2ri, "0x1fr" => 31r, "0d10" => 10}.each do |source, value|
+      parsed = GeneratedRubyFrontend.parse(source).statements.first.value
+      assert_equal(value, parsed, source)
+      assert_equal(value.inspect, parsed.inspect, source)
+    end
+  end
+
+  test "invalid numeric literals are rejected" do
+    %w[1_ 1__0 0x 0x_1 08 0_8 1_.5 1_e5 1e5r 0b2].each do |source|
+      assert_raise_kind_of(GeneratedRubyFrontend::Error, source) { GeneratedRubyFrontend.parse(source) }
+    end
+  end
+
+  test "names after alias and undef do not affect the next statement" do
+    tree = GeneratedRubyFrontend.parse("undef a, if\nx, y = 1, 2\nalias :a :b\n[c]\n")
+    assert_equal(%w[Undef MultipleAssign Alias ArrayLiteral], tree.statements.map { |node| node.class.name.split("::").last })
+  end
+
+  test "nested targets keep their parentheses" do
+    assert_equal([[:a, :b]], GeneratedRubyFrontend.parse("((a, b)) = c").statements.first.targets)
+    assert_equal([[:c, :d]], GeneratedRubyFrontend.parse("a, *b, (c, d) = e").statements.first.post)
+  end
+
+  test "names keep the encoding of the source" do
+    assert_equal([:@é, :@@é, :$é], GeneratedRubyFrontend.parse("[@é, @@é, $é]").statements.first.elements.map(&:name))
+    symbol = GeneratedRubyFrontend.parse("# encoding: binary\n:é").statements.first.value
+    assert_equal(Encoding::BINARY, symbol.encoding)
+  end
+
+  test "literals that mix encodings are rejected" do
+    assert_raise(GeneratedRubyFrontend::LexerError) { GeneratedRubyFrontend.parse("# encoding: euc-jp\n\"\\xa4\\u3042\"") }
+  end
+
   test "__LINE__ and __ENCODING__ honor source comments" do
     source = "#!/usr/bin/env ruby\n# encoding: ISO-8859-1\n__LINE__\n__ENCODING__"
     tree = GeneratedRubyFrontend.parse(source)

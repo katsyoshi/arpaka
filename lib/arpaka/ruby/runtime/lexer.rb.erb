@@ -3,10 +3,10 @@
 # keeps in its parser (EXPR_BEG/EXPR_END and delimiter nesting).
 class LexicalContext
   attr_accessor :begin_expression, :condition_line,
-    :ternary_depth, :alias_context, :argument_label,
+    :ternary_depth, :names_expected, :undef_list, :argument_label,
     :lex_state, :command_start, :label_pending, :singleton_class_depth, :control_depth,
     :method_header, :method_body_start, :local_scope,
-    :definition_depth
+    :definition_depth, :definition_receiver
   attr_reader :delimiter_stack, :cmdarg_stack, :level_token, :after_argument_parenthesis,
     :token_history, :state_history, :block_stack, :scope_stack, :parser_events,
     :parser_delimiter_stack, :parser_cmdarg_stack, :parser_block_stack,
@@ -19,13 +19,16 @@ class LexicalContext
     @condition_line = false
     @ternary_depth = 0
     @lambda_levels = []
-    @alias_context = false
+    # How many names `alias` or `undef` still take.
+    @names_expected = 0
+    @undef_list = false
     @argument_label = nil
     @label_pending = false
     @singleton_class_depth = 0
     @control_depth = 0
     @method_header = false
     @method_body_start = false
+    @definition_receiver = false
     @levels = []
     @level_token = nil
     @open_commands = 0
@@ -271,23 +274,41 @@ class Lexer
     "__ENCODING__" => :keyword__ENCODING__
   }.freeze
 
+  REGEXP_DELIMITERS_WITH_MEANING = "$*+.?^|)]}>".bytes.freeze
+  private_constant :REGEXP_DELIMITERS_WITH_MEANING
+
+  RECEIVER_KEYWORDS = %i[keyword_self keyword_nil keyword_true keyword_false].freeze
+
   # Operators by their first byte. Longer ones come first, so that the first
   # match is the longest.
-  OPERATORS = %w[[]= [] ... .. <=> === == != =~ !~ >= <= && || << >> ** => :: &. -> += -= *= /= %= **= <<= >>= &&= ||= |= &= ^=]
+  OPERATORS = %w[... .. <=> === == != =~ !~ >= <= && || << >> ** => :: &. -> += -= *= /= %= **= <<= >>= &&= ||= |= &= ^=]
     .sort_by { |operator| -operator.bytesize }.group_by(&:ord).each_value(&:freeze).freeze
+  # Operators that name methods, in the same order.
+  METHOD_OPERATORS = %w([]= [] <=> === == =~ != !~ ** +@ -@ !@ ~@ << >> <= >= + - * / % ! ~ < > | ^ & `)
+    .group_by(&:ord).each_value(&:freeze).freeze
   OP_TOKENS = {
     "**" => :tPOW, "<=>" => :tCMP, "==" => :tEQ, "===" => :tEQQ,
     "!=" => :tNEQ, ">=" => :tGEQ, "<=" => :tLEQ, "&&" => :tANDOP,
     "||" => :tOROP, "=~" => :tMATCH, "!~" => :tNMATCH,
     ".." => :tDOT2, "..." => :tDOT3, "<<" => :tLSHFT,
     ">>" => :tRSHFT, "&." => :tANDDOT, "::" => :tCOLON2,
-    "=>" => :tASSOC, "->" => :tLAMBDA, "[]" => :tAREF, "[]=" => :tASET
+    "=>" => :tASSOC, "->" => :tLAMBDA, "[]" => :tAREF, "[]=" => :tASET,
+    "+@" => :tUPLUS, "-@" => :tUMINUS, "!@" => "!", "~@" => "~"
   }.freeze
+
+  # The bases of `0b1`, `0o1`, `0d1` and `0x1`.
+  RADIXES = {66 => 2, 98 => 2, 79 => 8, 111 => 8, 68 => 10, 100 => 10, 88 => 16, 120 => 16}.freeze
 
   BYTE_ORDER_MARK = "\xEF\xBB\xBF".b.freeze
   private_constant :BYTE_ORDER_MARK
 
   attr_writer :nested
+
+  # The text of a source is UTF-8, unless its magic comment asks for bytes.
+  def source_encoding=(name)
+    @source_encoding = name
+    @text_encoding = name == Encoding::BINARY.name ? Encoding::BINARY : Encoding::UTF_8
+  end
 
   # A fragment is a part of a source, such as the body of a heredoc.
   def initialize(source, filename: "(ruby)", initial_line: 1, track_offsets: false, record_history: false, fragment: false)
@@ -298,7 +319,7 @@ class Lexer
     unless [Encoding::UTF_8, Encoding::US_ASCII].include?(source.encoding) && source.valid_encoding?
       raise Error, "#{filename}:1:0: invalid UTF-8 source"
     end
-    @source_encoding = source_encoding_for(source)
+    self.source_encoding = source_encoding_for(source)
     @source = source.b
     @filename = filename
     # Positions count the bytes of the source, including a byte order mark.
@@ -415,18 +436,8 @@ class Lexer
     unless @pending.empty?
       value = @pending.shift
       @token_offsets = value[2] if @track_offsets
-      @previous_previous = @previous
-      @previous = value[0]
-      @previous_value = value[1]
       update_pending_delimiter(value[0])
-      update_argument_label(value[0], value[1])
-      @context.alias_context = false if value[0] == ";"
-      @context.remember_token(value[0])
-      @context.begin_expression = expression_begin_after(value[0])
-      @context.lex_state = lexical_state_after(value[0])
-      @context.command_start = command_start_after(value[0])
-      update_block_context(value[0])
-      @context.remember_state(value[0])
+      remember(value)
       return value.length == 2 ? value : value.take(2)
     end
     skip_space_and_comments
@@ -438,10 +449,7 @@ class Lexer
       advance
       return next_token if @previous == "\n"
       return next_token if continued_line?
-      if @context.alias_context && ![@previous, @previous_previous].include?(:keyword_alias)
-        @context.alias_context = false
-        ["\n", nil]
-      elsif @class_superclass && next_word_is_terminator?
+      if @class_superclass && next_word_is_terminator?
         @class_superclass = false
         @token_offsets = [start, @index] if @track_offsets
         return [";", nil]
@@ -451,15 +459,15 @@ class Lexer
         ["\n", nil]
       end
     when 39, 34, 96
-      if byte == 96 && [:tSYMBEG, :keyword_def, ".", :tCOLON2, :tANDDOT].include?(@previous)
+      if byte == 96 && operator_method?
         operator_or_punctuation(start)
       else
         string_token(byte, start)
       end
     when 47
-      [:keyword_def, :keyword_alias, :tSYMBEG].include?(@previous) ? operator_or_punctuation(start) : regexp_or_operator(start)
+      operator_method? ? operator_or_punctuation(start) : regexp_or_operator(start)
     when 37
-      [:keyword_def, :keyword_alias, :tSYMBEG, ".", :tCOLON2, :tANDDOT].include?(@previous) ? operator_or_punctuation(start) : percent_token(start)
+      operator_method? ? operator_or_punctuation(start) : percent_token(start)
     when 60
       heredoc_or_operator(start)
     when 48..57
@@ -476,18 +484,47 @@ class Lexer
       operator_or_punctuation(start)
     end
     @token_offsets = @heredoc_header_offsets || [start, @index] if @track_offsets && value
-    @previous_previous = @previous
-    @previous = value && value[0]
-    @previous_value = value && value[1]
-    update_argument_label(value && value[0], value && value[1])
-    @context.alias_context = false if value && value[0] == ";"
-    @context.remember_token(value && value[0])
-    @context.begin_expression = expression_begin_after(value && value[0])
-    @context.lex_state = lexical_state_after(value && value[0])
-    @context.command_start = command_start_after(value && value[0])
-    update_block_context(value && value[0])
-    @context.remember_state(value && value[0])
+    remember(value || [nil, nil])
     value
+  rescue Encoding::CompatibilityError
+    fail!("incompatible encodings in a literal", start)
+  end
+
+  # Records a token for the decisions about the next ones.
+  def remember((token, value))
+    update_argument_label(token, value)
+    @context.remember_token(token)
+    known = name?(token) ? :method_name : token
+    update_expected_names(known)
+    @previous_previous = @previous
+    @previous = known
+    @previous_value = value
+    @context.begin_expression = expression_begin_after(known)
+    @context.lex_state = lexical_state_after(known)
+    @context.command_start = command_start_after(known)
+    update_block_context(known)
+    @context.remember_state(token)
+  end
+
+  # Whether the token is the name in a symbol, or a name after `alias` or
+  # `undef`. Keywords and operators have no meaning of their own there.
+  def name?(token)
+    (@previous == :tSYMBEG || @pending.empty? && @context.names_expected.positive?) &&
+      ![nil, :tSYMBEG, :tSTRING_CONTENT, :tSTRING_DBEG, :tSTRING_END, :tGVAR, :tNTH_REF, "\n", ";"].include?(token)
+  end
+
+  def update_expected_names(token)
+    if token == :keyword_alias
+      @context.names_expected = 2
+    elsif token == :keyword_undef
+      @context.names_expected = 1
+      @context.undef_list = true
+    elsif @context.names_expected.positive? && @previous != :tSYMBEG && [:method_name, :tSYMBEG, :tGVAR].include?(token)
+      @context.names_expected -= 1
+    elsif @context.undef_list && @pending.empty? && ![:method_name, :tSTRING_END].include?(token)
+      @context.names_expected = 1 if token == ","
+      @context.undef_list = token == ","
+    end
   end
 
   def skip_space_and_comments
@@ -529,6 +566,8 @@ class Lexer
   end
 
   def newline_ignored?
+    return true if @context.names_expected.positive?
+
     ignored = (@context.delimiter_depth.positive? &&
       ["(", "[", "{", :tLPAREN, :tLPAREN_ARG, :tLBRACK, :tLBRACE, :tLBRACE_ARG].include?(@previous)) ||
       (["[", :tLBRACK].include?(@context.delimiter_stack.last) && next_non_space_byte == 93) ||
@@ -542,7 +581,7 @@ class Lexer
       [:keyword_def, :keyword_when, :keyword_case, :keyword_if, :keyword_elsif, :keyword_unless, :keyword_do,
         :keyword_do_block, :keyword_do_LAMBDA, "{", :tLAMBEG].include?(@previous) ||
       continued_line?
-    ignored = false if [:tSYMBEG, ".", :tCOLON2, :tANDDOT].include?(@previous_previous) &&
+    ignored = false if [".", :tCOLON2, :tANDDOT].include?(@previous_previous) &&
       [:tLSHFT, :tRSHFT, :tSTAR, :tDSTAR, :tPOW, :tEQ, :tEQQ, :tNEQ, "&",
         :tCMP, :tGEQ, :tLEQ, :tANDOP, :tOROP, :tMATCH, :tNMATCH,
         :tASSOC, :tOP_ASGN, :tUMINUS, :tUPLUS, "<", ">", "+", "-", "*", "/", "%", "|", "^", "!",
@@ -612,26 +651,26 @@ class Lexer
   end
 
   def expression_begin_after(token)
-    return true if token.nil? || token == "\n"
-    return false if receiver_operator?(token)
+    return true if token.nil? || token == "\n" || @context.names_expected.positive?
+    return false if token == :method_name || receiver_operator?(token)
     return @context.method_body_start if token == ")"
     return false if token == "]" || token == "}"
     return false if token == :keyword_end
     return false if token == :tINTEGER || token == :tFLOAT || token == :tRATIONAL || token == :tIMAGINARY || token == :tCHAR
-    return @context.alias_context if @previous_previous == :tSYMBEG
     return false if token == :tIDENTIFIER || token == :tCONSTANT || token == :tFID || token == :tSTRING_END || token == :tREGEXP_END
     return false if token == :keyword_true || token == :keyword_false || token == :keyword_nil || token == :keyword_self
     return false if [:keyword__LINE__, :keyword__FILE__, :keyword__ENCODING__].include?(token)
     return false if token == :tIVAR || token == :tGVAR || token == :tCVAR || token == :tNTH_REF
-    return false if token == :keyword_redo
+    # `super` and `yield` take arguments as methods do.
+    return false if [:keyword_redo, :keyword_super, :keyword_yield].include?(token)
     true
   end
 
   def lexical_state_after(token)
     return :expr_beg if token.nil? || token == "\n"
     return :expr_arg if receiver_operator?(token)
-    return :expr_fname if @previous_previous == :keyword_def || @context.alias_context
-    return :expr_end if token == 0
+    return :expr_fname if @previous_previous == :keyword_def || @context.names_expected.positive?
+    return :expr_end if token == 0 || token == :method_name
     if @context.label_pending && token != :tLABEL
       @context.label_pending = false
       return :expr_labeled
@@ -641,7 +680,6 @@ class Lexer
       :tCONSTANT, :tFID, :tIVAR, :tGVAR, :tCVAR, :tNTH_REF,
       :keyword_true, :keyword_false, :keyword_nil, :keyword_self,
       :keyword__LINE__, :keyword__FILE__, :keyword__ENCODING__].include?(token)
-    return :expr_end if @previous_previous == :tSYMBEG
     return :expr_label if token == :tLABEL
     :expr_beg
   end
@@ -653,12 +691,11 @@ class Lexer
   def update_block_context(token)
     @context.leave_argument_parenthesis
     @context.open_command if command_argument_start?(token)
-    # Keywords are plain names after `:` and `alias`.
-    return if @previous_previous == :tSYMBEG && token != :tSTRING_DBEG || @context.alias_context && !["\n", ";"].include?(token)
 
     case token
     when "(", "[", :tLPAREN, :tLPAREN_ARG, :tLBRACK, :tLBRACE, :tSTRING_DBEG
       @context.push_level(token)
+      @context.definition_receiver = true if token == "(" && @previous_previous == :keyword_def
     when ")", "]", :tSTRING_DEND
       @context.pop_level
     when "\n", ";", :keyword_then, :keyword_and, :keyword_or, :modifier_if, :modifier_unless,
@@ -725,8 +762,7 @@ class Lexer
         ![".", :tCOLON2, :tANDDOT].include?(token) &&
         !(@context.method_header && [".", :tCOLON2, :tANDDOT].include?(@previous_previous)) &&
         !@context.delimiter_stack.include?("(") &&
-        !(@previous_previous == :keyword_def &&
-          [:keyword_self, :tIDENTIFIER, :tCONSTANT, :tIVAR, :tCVAR, :tGVAR, :tFID].include?(token))
+        token != ")" && @previous_previous != :keyword_def
       @context.method_header = false
     end
     @context.method_body_start = false unless [")", "\n"].include?(token)
@@ -735,6 +771,9 @@ class Lexer
   # The body can follow the parentheses of the parameters on the same line.
   def end_method_parameters
     return unless @context.method_header && @context.delimiter_depth == @context.definition_depth
+
+    # The parentheses in `def (a).b` are not those of the parameters.
+    return @context.definition_receiver = false if @context.definition_receiver
 
     @context.method_body_start = true
     @context.method_header = false
@@ -769,48 +808,33 @@ class Lexer
 
   def identifier_token(start)
     skip_identifier
-    word = @source.byteslice(start, @index - start).force_encoding(Encoding::UTF_8)
+    word = @source.byteslice(start, @index - start).force_encoding(@text_encoding)
     if word == "__END__" && end_data_marker?(start)
       @index = @source.bytesize
       return nil
     end
+    return name_token(word) if name_position?
+
     if byte == 63 && word == "defined"
       advance
       word = "defined?"
     end
-    if @previous == :keyword_undef && (KEYWORDS.key?(word) || word == "do")
-      return [:tFID, word.to_sym]
-    end
-    if byte == 63 && byte(1) == 58
-      advance(2)
-      return [:tLABEL, (word + "?").to_sym]
-    end
     if [33, 63].include?(byte) && byte(1) != 61
-      suffix = byte.chr
+      word += byte.chr
       advance
-      return [:tFID, (word + suffix).to_sym]
+      return [:tFID, word.to_sym] unless label_follows?
+
+      advance
+      return [:tLABEL, word.to_sym]
     end
-    if byte == 61 && byte(1) != 61 &&
-        (@previous == :keyword_def ||
-          @context.method_header && [".", :tCOLON2, :tANDDOT].include?(@previous))
+    if @context.method_header && [".", :tCOLON2, :tANDDOT].include?(@previous) && setter_name?
       advance
       return [:tFID, (word + "=").to_sym]
-    end
-    if @context.alias_context && setter_name?
-      advance
-      return [:tFID, (word + "=").to_sym]
-    end
-    if @previous == :tSYMBEG && setter_name?
-      advance
-      return [:tIDENTIFIER, (word + "=").to_sym]
     end
     @local_variables[word.to_sym] = true if @context.lambda_parameters? ||
       (byte == 61 && byte(1) != 61 &&
       ![".", :tCOLON2, :tANDDOT].include?(@previous))
-    label_position = ["(", "[", :tLPAREN, :tLPAREN_ARG, :tLBRACK, :tLBRACE, ",", "|"].include?(@previous) || command_name?
-    if byte == 58 && byte(1) != 58 &&
-        (@context.ternary_depth.zero? || label_position) &&
-        (label_position || byte(1).nil? || [9, 10, 11, 12, 13, 32, 44, 41, 93, 125, 124].include?(byte(1)) || @context.delimiter_stack.any?)
+    if label_follows?
       advance
       return [:tLABEL, word.to_sym]
     end
@@ -823,11 +847,7 @@ class Lexer
     token = KEYWORDS[word]
     if token && [".", :tCOLON2, :tANDDOT].include?(@previous)
       token = next_non_space_byte == 61 ? :tIDENTIFIER : :tFID
-    elsif token && @previous == :keyword_def && word != "self"
-      token = :tFID
-    elsif token && @previous_previous == :keyword_alias && @context.alias_context
-      # The second name of an alias is never a modifier.
-    elsif (!@context.begin_expression || @context.alias_context && @previous == :keyword_for || [:keyword_return, :keyword_break, :keyword_next, :keyword_redo, :keyword_retry, :keyword_end, :keyword_yield, :keyword_super].include?(@previous)) && { "if" => :modifier_if, "unless" => :modifier_unless,
+    elsif (!@context.begin_expression || [:keyword_return, :keyword_break, :keyword_next, :keyword_redo, :keyword_retry, :keyword_end].include?(@previous)) && { "if" => :modifier_if, "unless" => :modifier_unless,
       "while" => :modifier_while, "until" => :modifier_until,
       "rescue" => :modifier_rescue }.key?(word)
       token = { "if" => :modifier_if, "unless" => :modifier_unless,
@@ -835,13 +855,45 @@ class Lexer
         "rescue" => :modifier_rescue }.fetch(word, token)
     end
     token ||= word == "do" ? do_token : (word.getbyte(0).between?(65, 90) ? :tCONSTANT : :tIDENTIFIER)
-    @context.alias_context = true if token == :keyword_alias && @previous != :tSYMBEG
     [token, token == :keyword__LINE__ ? @line : word.to_sym]
   rescue EncodingError
     fail!("invalid UTF-8 identifier", start)
   end
 
-  # Whether a symbol includes the next `=`. It does not in `:a=>1` and `:a==b`.
+  # Whether the next token names a method or a symbol.
+  def name_position?
+    [:tSYMBEG, :keyword_def].include?(@previous) || @context.names_expected.positive?
+  end
+
+  # Whether an operator here is the name of a method.
+  def operator_method?
+    [".", :tCOLON2, :tANDDOT].include?(@previous) || name_position?
+  end
+
+  def name_token(word)
+    if [33, 63].include?(byte) && byte(1) != 61
+      word += byte.chr
+      advance
+    elsif setter_name?
+      advance
+      return [:tFID, (word + "=").to_sym]
+    end
+    keyword = word == "do" ? :keyword_do : KEYWORDS[word]
+    # `def self.a` and `def nil.a` have a receiver. Other keywords are names.
+    keyword = :tFID if keyword && @previous == :keyword_def && !RECEIVER_KEYWORDS.include?(keyword)
+    token = keyword || (word.end_with?("!", "?") ? :tFID : word.getbyte(0).between?(65, 90) ? :tCONSTANT : :tIDENTIFIER)
+    [token, word.to_sym]
+  end
+
+  def label_follows?
+    return false unless byte == 58 && byte(1) != 58
+    return true if ["(", "[", :tLPAREN, :tLPAREN_ARG, :tLBRACK, :tLBRACE, ",", "|"].include?(@previous) || command_name?
+
+    @context.ternary_depth.zero? &&
+      (byte(1).nil? || [9, 10, 11, 12, 13, 32, 44, 41, 93, 125, 124].include?(byte(1)) || @context.delimiter_stack.any?)
+  end
+
+  # Whether a name includes the next `=`. It does not in `:a=>1` and `:a==b`.
   def setter_name?
     byte == 61 && ![62, 126].include?(byte(1)) && (byte(1) != 61 || byte(2) == 62)
   end
@@ -864,39 +916,55 @@ class Lexer
   end
 
   def number_token(start)
-    base = 10
-    if byte == 48 && [120, 88, 98, 66, 111, 79].include?(byte(1))
-      base = { 120 => 16, 88 => 16, 98 => 2, 66 => 2, 111 => 8, 79 => 8 }.fetch(byte(1))
+    base = byte == 48 && RADIXES[byte(1)]
+    if base
       advance(2)
-      digit_start = @index
-      advance while digit_byte?(byte, base) || byte == 95
-      fail!("invalid numeric literal", start) if @index == digit_start
-      text = @source.byteslice(digit_start, @index - digit_start).delete("_")
-      return [:tINTEGER, text.to_i(base)]
+      start = @index
+      skip_digits(base)
+    else
+      base = 10
+      skip_digits(base)
+      fraction = byte == 46 && digit_byte?(byte(1), 10)
+      if fraction
+        advance
+        skip_digits(base)
+      end
+      exponent = [69, 101].include?(byte) && digit_byte?(byte([43, 45].include?(byte(1)) ? 2 : 1), 10)
+      if exponent
+        advance(2)
+        skip_digits(base)
+      end
     end
-    advance while digit_byte?(byte, 10) || byte == 95
-    float = false
-    if byte == 46 && digit_byte?(byte(1), 10)
-      float = true
-      advance
-      advance while digit_byte?(byte, 10) || byte == 95
+    text = @source.byteslice(start, @index - start)
+    fail!("invalid numeric literal", start) if text.empty? || text.start_with?("_") || text.end_with?("_") ||
+      text.include?("__") || text.include?("_.") || exponent && text.match?(/_e/i)
+    base = 8 if base == 10 && text.start_with?("0") && !fraction && !exponent
+    suffix = numeric_suffix(exponent)
+    value = if suffix.start_with?("r")
+      Rational(fraction ? text : Integer(text, base))
+    elsif fraction || exponent
+      text.delete("_").to_f
+    else
+      Integer(text, base)
     end
-    if byte == 101 || byte == 69
-      float = true
-      advance
-      advance if byte == 43 || byte == 45
-      fail!("invalid numeric literal", start) unless digit_byte?(byte, 10)
-      advance while digit_byte?(byte, 10) || byte == 95
-    end
-    suffix = byte
-    advance if [105, 114].include?(suffix)
-    text = @source.byteslice(start, @index - start).delete("_")
-    return [:tRATIONAL, Rational(text.delete_suffix("r"))] if suffix == 114
-    return [:tIMAGINARY, Complex(0, text.delete_suffix("i").to_f)] if suffix == 105
-    base = 8 if !float && text.start_with?("0")
-    [float ? :tFLOAT : :tINTEGER, float ? text.to_f : Integer(text, base)]
-  rescue ArgumentError, ZeroDivisionError
+    return [:tIMAGINARY, Complex(0, value)] if suffix.end_with?("i")
+
+    [suffix == "r" ? :tRATIONAL : fraction || exponent ? :tFLOAT : :tINTEGER, value]
+  rescue ArgumentError
     fail!("invalid numeric literal", start)
+  end
+
+  def skip_digits(base)
+    advance while digit_byte?(byte, base) || byte == 95
+  end
+
+  # The `r`, `i` or `ri` of a number. `1if a` has none.
+  def numeric_suffix(exponent)
+    suffix = ["ri", "r", "i"].find { |name| @source.byteslice(@index, name.bytesize) == name }
+    return "" if suffix.nil? || identifier_byte?(byte(suffix.bytesize)) || exponent && suffix != "i"
+
+    advance(suffix.bytesize)
+    suffix
   end
 
   def digit_byte?(value, base)
@@ -910,8 +978,7 @@ class Lexer
     advance if marker == 64 && byte == 64
     if marker == 36 && [33, 34, 38, 39, 42, 43, 44, 46, 47, 58, 59, 60, 61, 62, 63, 64, 92, 96, 126].include?(byte)
       advance
-      text = @source.byteslice(start, @index - start)
-      return [:tGVAR, text.to_sym]
+      return [:tGVAR, @source.byteslice(start, @index - start).to_sym]
     end
     if marker == 36 && byte == 45 && identifier_byte?(byte(1))
       advance(2)
@@ -927,10 +994,12 @@ class Lexer
         return [:tGVAR, :"$0"]
       end
       advance while byte && byte.between?(48, 57)
+      return [:tGVAR, @source.byteslice(start, @index - start).to_sym] if @previous == :tSYMBEG
+
       return [:tNTH_REF, @source.byteslice(start + 1, @index - start - 1).to_i]
     end
     skip_identifier
-    text = @source.byteslice(start, @index - start)
+    text = @source.byteslice(start, @index - start).force_encoding(@text_encoding)
     token = marker == 36 ? :tGVAR : (text.start_with?("@@") ? :tCVAR : :tIVAR)
     [token, text.to_sym]
   end
@@ -945,7 +1014,7 @@ class Lexer
       return ["?", nil]
     end
     command_character = !@context.begin_expression &&
-      [:tIDENTIFIER, :tCONSTANT, :tFID, :tCHAR].include?(@previous) &&
+      [:tIDENTIFIER, :tCONSTANT, :tFID, :tCHAR, :keyword_super, :keyword_yield].include?(@previous) &&
       start.positive? && [9, 32].include?(@source.getbyte(start - 1))
     command_character = true if @previous == :tFID && @previous_value.to_s.end_with?("!")
     command_character = true if @previous == :tCHAR && start.positive? && [9, 32].include?(@source.getbyte(start - 1))
@@ -957,7 +1026,7 @@ class Lexer
       escape_sequence(start)
     else
       length = utf8_character_length(byte)
-      character = @source.byteslice(@index, length).force_encoding(Encoding::UTF_8)
+      character = @source.byteslice(@index, length).force_encoding(@text_encoding)
       advance(length)
       character
     end
@@ -1009,7 +1078,7 @@ class Lexer
 
   def source_character
     length = utf8_character_length(byte)
-    value = @source.byteslice(@index, length).dup.force_encoding(Encoding::UTF_8)
+    value = @source.byteslice(@index, length).force_encoding(@text_encoding)
     advance(length)
     value
   end
@@ -1034,12 +1103,14 @@ class Lexer
         value != closing && value != opening
       index += 1
     end
-    result << @source.byteslice(@index, index - @index).force_encoding(Encoding::UTF_8)
+    result << @source.byteslice(@index, index - @index).force_encoding(@text_encoding)
     move_to(index)
   end
 
   def symbol_or_colon(start)
-    symbol_position = @context.begin_expression || ([:tIDENTIFIER, :tCONSTANT, :tFID].include?(@previous) && @context.ternary_depth.zero?)
+    command = [:tIDENTIFIER, :tCONSTANT, :tFID, :keyword_super, :keyword_yield].include?(@previous) ||
+      receiver_operator?(@previous)
+    symbol_position = @context.begin_expression || command && @context.ternary_depth.zero?
     return operator_or_punctuation(start) unless symbol_position && byte(1) &&
       ![9, 10, 11, 12, 13, 32].include?(byte(1)) && byte(1) != 58
     advance
@@ -1055,7 +1126,7 @@ class Lexer
   def string_token(quote, start)
     advance
     content_tokens = read_interpolated_quoted(quote, start)
-    label = byte == 58 && @context.ternary_depth.zero?
+    label = byte == 58 && byte(1) != 58 && @context.ternary_depth.zero?
     advance if label
     terminator = label ? :tLABEL_END : :tSTRING_END
     @pending = content_tokens
@@ -1128,7 +1199,9 @@ class Lexer
     when :percent_q, :word, :regexp
       if mode == :regexp
         return "" if value == 10
-        return escaped if delimiters.include?(value) && delimiters.uniq.length == 1
+        # An escaped delimiter keeps its backslash if it means something in a
+        # regexp.
+        return escaped if delimiters.first == value && !REGEXP_DELIMITERS_WITH_MEANING.include?(value)
         return "\\" + escaped
       end
       return escaped if value == 92 || delimiters.include?(value)
@@ -1247,7 +1320,7 @@ class Lexer
 
   def raw_byte(value)
     encoding = @source_encoding == Encoding::US_ASCII.name && value >= 0x80 ?
-      Encoding::BINARY : Encoding::UTF_8
+      Encoding::BINARY : @source_encoding
     [value].pack("C").force_encoding(encoding)
   end
 
@@ -1260,8 +1333,6 @@ class Lexer
   end
 
   def regexp_or_operator(start)
-    return operator_or_punctuation(start) if [".", :tCOLON2, :tANDDOT, :keyword_def, :tSYMBEG].include?(@previous) ||
-      super_binary_operator?(start, 1)
     if @context.begin_expression || spaced_argument?(start) && byte(1) != 61
       advance
       value, metadata = read_regexp(start)
@@ -1339,15 +1410,21 @@ class Lexer
   end
 
   def force_regexp_encoding(tokens, metadata)
-    interpolated = tokens.any? { |name, _| name == :tSTRING_DBEG }
-    return unless metadata[:encoding] == "US-ASCII" ||
-      interpolated && !metadata[:encoding] && @source_encoding == Encoding::US_ASCII.name
+    encoding = metadata[:encoding]
+    if tokens.any? { |name, _| name == :tSTRING_DBEG }
+      encoding ||= @source_encoding if @source_encoding == Encoding::US_ASCII.name
+    else
+      return unless encoding == Encoding::US_ASCII.name
+    end
+    return unless encoding
+
+    encoding = Encoding::BINARY if encoding == Encoding::US_ASCII.name
 
     depth = 0
     tokens.each do |name, value|
       depth += 1 if name == :tSTRING_DBEG
       depth -= 1 if name == :tSTRING_DEND
-      value.force_encoding(Encoding::BINARY) if name == :tSTRING_CONTENT && depth.zero?
+      value.force_encoding(encoding) if name == :tSTRING_CONTENT && depth.zero?
     end
   end
 
@@ -1361,7 +1438,7 @@ class Lexer
     options |= 1 if modifiers.include?("i")
     options |= 2 if modifiers.include?("x")
     options |= 4 if modifiers.include?("m")
-    encoding = case modifiers.chars.find { |modifier| ["n", "e", "s", "u"].include?(modifier) }
+    encoding = case modifiers.chars.reverse.find { |modifier| ["n", "e", "s", "u"].include?(modifier) }
     when "n" then "US-ASCII"
     when "e" then "EUC-JP"
     when "s" then "Windows-31J"
@@ -1373,7 +1450,6 @@ class Lexer
   end
 
   def percent_token(start)
-    return operator_or_punctuation(start) if [".", :tCOLON2, :tANDDOT].include?(@previous)
     return operator_or_punctuation(start) unless @context.begin_expression || spaced_argument?(start) && byte(1) != 61
     advance
     kind = byte
@@ -1439,7 +1515,7 @@ class Lexer
     until eof?
       value = byte
       content_start = @index if content.empty?
-      if value == 92
+      if value == 92 && closing != 92
         content << escape_sequence(start, mode: mode, delimiters: [closing, opening])
         word_started = true
       elsif value == 35 && interpolate && byte(1) == 123
@@ -1473,7 +1549,7 @@ class Lexer
     opening = delimiters.last unless delimiters.last == closing
     until eof?
       value = byte
-      if value == 92
+      if value == 92 && closing != 92
         result << escape_sequence(start, mode: mode, delimiters: delimiters)
       elsif value == closing && depth.zero?
         advance
@@ -1494,7 +1570,7 @@ class Lexer
     opening = delimiters.last unless delimiters.last == closing
     until eof?
       value = byte
-      if value == 92
+      if value == 92 && closing != 92
         result << if mode == :regexp && control_escape?
           regexp_control_escape(start)
         else
@@ -1521,10 +1597,11 @@ class Lexer
     fail!("unterminated percent literal", start)
   end
 
-  def interpolated_content_tokens(source, start, segments)
-    lexer = self.class.new(source, filename: @filename, track_offsets: @track_offsets, fragment: true)
+  def interpolated_content_tokens(source, start, line, segments)
+    source = source.dup.force_encoding(Encoding::UTF_8)
+    lexer = self.class.new(source, filename: @filename, initial_line: line, track_offsets: @track_offsets, fragment: true)
     lexer.context.local_scope = @context.local_scope
-    lexer.instance_variable_set(:@source_encoding, @source_encoding)
+    lexer.source_encoding = @source_encoding
     tokens = lexer.send(:read_interpolated_body, start)
     return tokens unless @track_offsets
 
@@ -1575,7 +1652,7 @@ class Lexer
 
   def nest(source, encoding, position, local_variables)
     @source = source
-    @source_encoding = encoding
+    self.source_encoding = encoding
     @index, @line, @column, @heredoc_resume = position
     @local_variables = local_variables
     @nested = true
@@ -1688,7 +1765,7 @@ class Lexer
   end
 
   def heredoc_or_operator(start)
-    return operator_or_punctuation(start) if [".", :tCOLON2, :tANDDOT, :keyword_class].include?(@previous)
+    return operator_or_punctuation(start) if operator_method? || @previous == :keyword_class
     if byte(1) == 60 && heredoc_prefix?
       return heredoc_token(start) if @context.begin_expression || spaced_argument?(start)
     end
@@ -1722,11 +1799,14 @@ class Lexer
       skip_identifier
       delimiter = @source.byteslice(delimiter_start, @index - delimiter_start)
     end
-    fail!("invalid heredoc identifier", start) if delimiter.empty?
     # RubyVM locates a heredoc at its header, not at its body.
     @heredoc_header_offsets = [start, @index, :heredoc] if @track_offsets
     body = read_pending_heredoc_body(delimiter, indent, squiggly, start)
-    content_tokens = quote == 39 ? [[:tSTRING_CONTENT, body]] : interpolated_content_tokens(body, start, @heredoc_body_segments)
+    content_tokens = if quote == 39
+      [[:tSTRING_CONTENT, body]]
+    else
+      interpolated_content_tokens(body, start, @heredoc_body_line, @heredoc_body_segments)
+    end
     @pending = content_tokens + [[:tSTRING_END, nil]]
     [quote == 96 ? :tXSTRING_BEG : :tSTRING_BEG, nil]
   end
@@ -1740,6 +1820,7 @@ class Lexer
 
     @index, @line = @heredoc_resume ? @heredoc_resume.drop(1) : [line_end + 1, @line + 1]
     @heredoc_resume = nil
+    @heredoc_body_line = @line
     body = read_heredoc_body(delimiter, indent, squiggly, start)
     @heredoc_resume = [line_end, @index, @line]
     @index, @line, @column = header
@@ -1791,38 +1872,16 @@ class Lexer
   end
 
   def operator_or_punctuation(start)
-    if @previous == :keyword_def && @source.getbyte(@index) == 38
-      advance
-      return ["&", nil]
+    if operator_method? && (text = operator_at(METHOD_OPERATORS))
+      advance(text.bytesize)
+      return [OP_TOKENS.fetch(text, text), nil]
     end
-    if @previous == :keyword_def && ["-@", "+@"].include?(@source.byteslice(@index, 2))
-      value = @source.byteslice(@index, 2)
-      advance(2)
-      return [value == "-@" ? :tUMINUS : :tUPLUS, value]
-    end
-    if ([:tSYMBEG, ".", :tCOLON2, :tANDDOT].include?(@previous) || @context.alias_context) && ["-@", "+@"].include?(@source.byteslice(@index, 2))
-      value = @source.byteslice(@index, 2)
-      advance(2)
-      return [value == "-@" ? :tUMINUS : :tUPLUS, value]
-    end
-    text = OPERATORS[byte]&.find do |operator|
-      next false if ["[]", "[]="].include?(operator) && start.positive? &&
-        [9, 10, 11, 12, 13, 32].include?(@source.getbyte(start - 1)) &&
-        ![:keyword_def, :keyword_alias].include?(@previous) &&
-        @previous_previous != :keyword_alias
-      next false if ["[]", "[]="].include?(operator) &&
-        [:tIDENTIFIER, :tCONSTANT, :tFID, :tGVAR, :tIVAR, :tCVAR, :tNTH_REF,
-          :tINTEGER, :tSTRING_END, :tREGEXP_END, "]", "}"].include?(@previous) &&
-        @previous_previous != :keyword_alias
-      @source.byteslice(@index, operator.bytesize) == operator
-    end
-    operator_method = [:keyword_def, :keyword_alias, :keyword_undef, ".", :tCOLON2, :tANDDOT, :tSYMBEG].include?(@previous) ||
-      @previous_previous == :keyword_alias
+    text = operator_at(OPERATORS)
     # Two bars at the start of a block are empty block parameters.
     text = nil if text == "||" && ["{", :keyword_do, :keyword_do_block].include?(@previous)
-    if text && !(begin_expression? && !operator_method && ["[]", "[]="].include?(text))
+    if text
       advance(text.bytesize)
-      token = if text == "**" && (@context.begin_expression && !super_binary_operator?(start, text.bytesize) || spaced_argument?(start, 2))
+      token = if text == "**" && (@context.begin_expression || spaced_argument?(start, 2))
         :tDSTAR
       elsif text == ".." && @context.begin_expression
         :tBDOT2
@@ -1831,8 +1890,6 @@ class Lexer
       elsif text == "::" && (@context.begin_expression ||
         start.positive? && whitespace_byte?(@source.getbyte(start - 1)) && command_name?)
         :tCOLON3
-      elsif text == "&" && @previous == :keyword_def
-        "&"
       else
         OP_TOKENS.fetch(text, :tOP_ASGN)
       end
@@ -1850,12 +1907,11 @@ class Lexer
     advance
     if value == "(" || value == "[" || value == "{"
       argument_block = value == "{" && @context.after_argument_parenthesis
-      brace_block = value == "{" && (!@context.begin_expression ||
-        [:keyword_super, :keyword_yield, :keyword_BEGIN, :keyword_END].include?(@previous))
+      brace_block = value == "{" && (!@context.begin_expression || [:keyword_BEGIN, :keyword_END].include?(@previous))
       lambda_block = value == "{" && @context.lambda_body?
       command_arg = value == "(" && start.positive? && [9, 32].include?(@source.getbyte(start - 1)) &&
-        (!@context.begin_expression && [:tIDENTIFIER, :tCONSTANT, :tFID].include?(@previous) ||
-          [:keyword_super, :keyword_yield].include?(@previous)) &&
+        !@context.begin_expression &&
+        [:tIDENTIFIER, :tCONSTANT, :tFID, :keyword_super, :keyword_yield].include?(@previous) &&
         !@context.method_header
       unless brace_block || lambda_block
         @context.push_delimiter(value)
@@ -1869,7 +1925,7 @@ class Lexer
         return ["(", nil] if [:keyword_defined, :keyword_not].include?(@previous) && ![9, 10, 13, 32].include?(@source.getbyte(start - 1))
 
         return [@context.begin_expression && !method_definition &&
-          ![".", :tCOLON2, :tANDDOT, :keyword_super, :keyword_yield, :tLAMBDA, :tAREF, :tASET].include?(@previous) ? :tLPAREN : "(", nil]
+          ![".", :tCOLON2, :tANDDOT, :tLAMBDA, :tAREF, :tASET].include?(@previous) ? :tLPAREN : "(", nil]
       end
       if lambda_block
         @context.enter_lambda_body
@@ -1880,7 +1936,7 @@ class Lexer
       array_argument ||= value == "[" && @previous == ")" &&
         @previous_previous == "(" && @context.scope_stack.last == :method
       array_argument ||= value == "[" && @context.method_body_start
-      return [value == "[" && (@previous != :keyword_super || array_argument) && (@context.begin_expression || array_argument) ? :tLBRACK : (value == "[" ? "[" : (brace_block ? "{" : :tLBRACE)), nil]
+      return [value == "[" && (@context.begin_expression || array_argument) ? :tLBRACK : (value == "[" ? "[" : (brace_block ? "{" : :tLBRACE)), nil]
     elsif value == ")" || value == "]" || value == "}"
       opener = { ")" => "(", "]" => "[", "}" => "{" }.fetch(value)
       # The braces of a block are not delimiters.
@@ -1889,23 +1945,14 @@ class Lexer
         @context.pop_cmdarg
       end
       end_method_parameters if value == ")"
-    elsif value == "-" && @previous == :tSYMBEG
-      return [:tUMINUS, :-]
-    elsif value == "+" && @previous == :tSYMBEG
-      return [:tUPLUS, :+]
-    elsif ["-", "+"].include?(value) && [".", :tCOLON2, :tANDDOT].include?(@previous)
-      return [value, nil]
-    elsif value == "-" && (@context.begin_expression || unicode_identifier_command_argument?(start) || spaced_argument?(start)) && !super_binary_operator?(start, 1)
-      token = numeric_literal_follows? ? :tUMINUS_NUM : :tUMINUS
-      return [token, @previous == :keyword_def || @context.alias_context ? value : nil]
-    elsif value == "+" && (@context.begin_expression || unicode_identifier_command_argument?(start) || spaced_argument?(start)) && !super_binary_operator?(start, 1)
-      return [:tUPLUS, @previous == :keyword_def || @context.alias_context ? value : nil]
-    elsif value == "*" && @context.begin_expression && !super_binary_operator?(start, 1)
+    elsif value == "-" && (@context.begin_expression || unicode_identifier_command_argument?(start) || spaced_argument?(start))
+      return [numeric_literal_follows? ? :tUMINUS_NUM : :tUMINUS, nil]
+    elsif value == "+" && (@context.begin_expression || unicode_identifier_command_argument?(start) || spaced_argument?(start))
+      # The grammar has a token only for the minus of a numeric literal. Its
+      # value tells the plus in `+2.abs` from it.
+      return numeric_literal_follows? ? [:tUMINUS_NUM, :+] : [:tUPLUS, nil]
+    elsif value == "*" && (@context.begin_expression || spaced_argument?(start))
       return [:tSTAR, nil]
-    elsif value == "*" && spaced_argument?(start)
-      return [:tSTAR, nil]
-    elsif value == "&" && [:tSYMBEG, ".", :tCOLON2, :tANDDOT].include?(@previous)
-      return [value, nil]
     elsif value == "&" && (@context.begin_expression || spaced_argument?(start))
       return [:tAMPER, nil]
     elsif value == "=" && @nested && @previous == :tIDENTIFIER
@@ -1922,12 +1969,8 @@ class Lexer
     fail!("invalid byte", start)
   end
 
-  def super_binary_operator?(start, length)
-    return false unless @previous == :keyword_super
-
-    before = start.positive? ? @source.getbyte(start - 1) : nil
-    after = @source.getbyte(start + length)
-    !whitespace_byte?(before) || whitespace_byte?(after)
+  def operator_at(operators)
+    operators[byte]&.find { |operator| @source.byteslice(@index, operator.bytesize) == operator }
   end
 
   # Whether the previous token can take arguments without parentheses.
@@ -1966,10 +2009,6 @@ class Lexer
   def numeric_literal_follows?
     value = byte
     value && value.between?(48, 57)
-  end
-
-  def begin_expression?
-    @context.begin_expression
   end
 
   # Whether an operator is the name of a called or defined method.
