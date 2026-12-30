@@ -1,9 +1,3 @@
-## [Unreleased]
-
-- Generation no longer needs `tool/id2token.rb` and `defs/id.def`. A Ruby source
-  tree now needs `parse.y`, `COPYING` and `BSDL`.
-- Removed 23 unused tokens from frontends generated with `--parse-y`.
-
 ## [2.2.1]
 
 - Fixed valid code that was rejected:
@@ -32,6 +26,9 @@
 - Fixed invalid numbers such as `1__0` and `1_` being accepted. Literals that mix
   incompatible encodings now raise `LexerError` instead of
   `Encoding::CompatibilityError`.
+- Generation no longer needs `tool/id2token.rb` and `defs/id.def`. A Ruby source
+  tree now needs `parse.y`, `COPYING` and `BSDL`.
+- Removed 23 unused tokens from frontends generated with `--parse-y`.
 
 ## [2.2.0]
 
