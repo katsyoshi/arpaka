@@ -23,7 +23,7 @@ module Lrama
         context = Lrama::Context.new(states)
         tokens = token_names(grammar)
         rules = recognizer ? [] : grammar.rules.select(&:token_code)
-        translated = rules.to_h { |rule| [rule, translate_action(rule)] }
+        translated = rules.map { |rule| [rule, translate_action(rule)] }
         actions = translated.map { |rule, code| "    when #{rule.id + 1}\n#{code}\n" }.join
         source = ParserEmitter.new.emit(class_name: class_name, context: context, tokens: tokens,
           actions: actions, recognizer: recognizer, configuration: recognizer ? {} : configuration(grammar))
