@@ -9,7 +9,9 @@
    "COPYING" => "4ebe48076b3ee165fbb9350aa8a9552f8043c8ed8a7edca2089133d33c1ea45f",
    "BSDL" => "36a9a6e7347214bbba599a412617204e65bff065dcbe5c46f5cb454c80de9eb0"
  },
- "runtime" => {},
+ "runtime" => {
+   "valueless" => %w[rescue]
+ },
  "rules" => {
    ["stmt", ["k_END", "allow_exits", "'{'", "compstmt_stmts", "'}'"]] => ["ported", "@builder.end_block($4)"],
    ["command", ["k_return_arg", "call_args"]] => ["ported", "@builder.control(:return, $2 || [])"],

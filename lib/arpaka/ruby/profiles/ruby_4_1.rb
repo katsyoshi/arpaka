@@ -37,7 +37,7 @@
    ["k_return_arg", ["k_return"]] => ["empty", "nil"],
    ["k_break_arg", ["keyword_break"]] => ["empty", "nil"],
    ["k_next_arg", ["keyword_next"]] => ["empty", "nil"],
-   ["value_expr_block_command", ["block_command"]] => ["pass_through", "$1"],
+   ["value_expr_block_command", ["block_command"]] => ["ported", "@builder.value($1)"],
    ["paren_args", ["'('", "value_expr_block_command", "rparen"]] => ["ported", "[$2].freeze"],
    ["splat", ["tSTAR", "arg_value"]] => ["ported", "@builder.splat($2)"],
    ["arg_splat", ["splat"]] => ["pass_through", "$1"],

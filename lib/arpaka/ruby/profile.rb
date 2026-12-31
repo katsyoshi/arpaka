@@ -90,6 +90,9 @@ module Arpaka
         "runtime" => {
           "ast_nodes" => %w[self assignment singleton_method singleton_class pattern keyword_arguments].freeze,
           "builder_methods" => %w[self assignment singleton_method singleton_class pattern keyword_arguments rescue].freeze,
+          # What the check for expressions without a value looks into, besides
+          # conditions and the last statement.
+          "valueless" => %w[rescue case statements].freeze,
           "lexer" => {
             "source_text_tokens" => %w[tOP_ASGN tUMINUS tUPLUS].freeze,
             "leading_logical_operators" => true

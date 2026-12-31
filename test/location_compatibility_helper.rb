@@ -35,7 +35,7 @@ module LocationCompatibility
   end + [
     "f { |a,| }", "f { |a, *r, z; b, c| }", "f { |;b| }", "-> a, *r, z { }",
     "a, (b, *c), *d, e = 1", "for a, *b in c do end", "alias a b", "undef a, :b",
-    "case x\nin [a, *b, c] then 1\nin {k:, l: 1, **m} if a then 2\nin A(b) | nil => z\nin ^y\nin [*, 1, *]\nend",
+    "y = 1\ncase x\nin [a, *b, c] then 1\nin {k:, l: 1, **m} if a then 2\nin A(b) | nil => z\nin ^y\nin [*, 1, *]\nend",
     "x in {a:}", "x => [a, *]", "p(*a, **b, &c)", "p(a:, b: 1, \"c\": 2, f => 1)", "[*a, 1, **b]",
     "class A::B < C; end", "def self.c=(v); end", "A::B::C", "a&.b(1) { }", "a[1, 2] ||= 3", "a = 1, *b",
     "@a, @@b, $c, D, E::F, g.h = 1", "a ? b : c", "(..1)", "/(?<z>a)/ =~ b; z", "a b c, d: 1 do |e| end",
