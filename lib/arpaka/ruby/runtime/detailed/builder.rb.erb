@@ -16,7 +16,7 @@ class Builder
   end
   NUMBERED_PARAMETERS = (1..9).map { |number| :"_#{number}" }.freeze
   LOGICAL_OPERATORS = %i[and or && ||].freeze
-  LOCAL_NAME = /\A(?![[:upper:][:digit:]])[[:word:][^[:ascii:]]]+\z/
+  LOCAL_NAME = /\A(?![[:upper:]\p{Lt}0-9])[[:word:][^[:ascii:]]]+\z/
   private_constant :BlockBody, :LocalScope, :NUMBERED_PARAMETERS, :LOGICAL_OPERATORS, :LOCAL_NAME
 
   # Code that the grammar accepts but Ruby rejects, such as `->() { it }`. The node
