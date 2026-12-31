@@ -15,7 +15,7 @@ module Arpaka::Ruby
     def emit
       name = ->(symbol) { symbol.term ? symbol.id.name : @names.fetch(symbol.id.name) }
       profile = ::Arpaka::Ruby::Profile.select(@grammar)
-      expected_conflicts = (@grammar.expect || 0) + profile.fetch("additional_expected_conflicts", 0)
+      expected_conflicts = ::Arpaka::Ruby::Profile.expected_conflicts(profile, @grammar)
       revision = profile.fetch("source_revision", ::Arpaka::Ruby::Grammar::REVISION)
       lines = ["/* Generated from ruby/ruby #{revision}. See Arpaka Action mappings. */",
         "%no-stdlib", "%expect #{expected_conflicts}"]
@@ -34,7 +34,7 @@ module Arpaka::Ruby
       actions = ::Arpaka::Ruby::Profile.actions(profile, @inventory)
       metadata = @inventory.to_h { |rule| [rule.fetch("id"), rule] }
       rules = @grammar.rules.reject(&:initial_rule?)
-      warn_missing_actions(rules.reject { |rule| actions[rule.id] }, metadata)
+      ::Arpaka::Ruby::Profile.missing_actions(profile, @grammar, @inventory).each { |message| warn "Arpaka: #{message}" }
       rules.each do |rule|
         rhs = rule.rhs.empty? ? "%empty" : rule.rhs.map(&name).join(" ")
         precedence = rule.precedence_sym ? " %prec #{name.call(rule.precedence_sym)}" : ""
@@ -53,15 +53,6 @@ module Arpaka::Ruby
       { "parse.y" => source, "rules.json" => JSON.pretty_generate(compact) + "\n",
         "runtime" => profile.fetch("runtime", {}),
         "source_profile" => profile.fetch("source_tag", revision) }
-    end
-
-    private
-
-    def warn_missing_actions(rules, metadata)
-      rules.each do |rule|
-        warn "Arpaka: parse.y:#{metadata.fetch(rule.id).fetch("line")}: no Action for the rule " \
-          "`#{rule.as_comment}`; the generated frontend raises UnsupportedSyntax for it."
-      end
     end
   end
 end

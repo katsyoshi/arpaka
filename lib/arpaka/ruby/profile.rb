@@ -166,6 +166,23 @@ module Arpaka
         end
       end
 
+      # Messages for the rules without an Action. Rules that are known to be
+      # unsupported have one.
+      def self.missing_actions(profile, grammar, inventory)
+        actions = actions(profile, inventory)
+        lines = inventory.to_h { |rule| [rule.fetch("id"), rule.fetch("line")] }
+        grammar.rules.reject(&:initial_rule?).filter_map do |rule|
+          next if actions[rule.id]
+
+          "parse.y:#{lines.fetch(rule.id)}: no Action for the rule `#{rule.as_comment}`; " \
+            "the generated frontend raises UnsupportedSyntax for it."
+        end
+      end
+
+      def self.expected_conflicts(profile, grammar)
+        (grammar.expect || 0) + profile.fetch("additional_expected_conflicts", 0)
+      end
+
       # The Actions of the grammar that the profile was made for, keyed by shape.
       def self.recorded_actions(profile)
         rules = JSON.parse(File.read(File.join(__dir__, profile.fetch("recorded_rules"))))

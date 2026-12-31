@@ -4,6 +4,12 @@
   and `arpaka custom generate FILE` for grammars with Ruby actions.
 - Added `arpaka generate --source-dir DIR`, which finds the frontend from the files
   in the source tree.
+- Added `arpaka ruby check FILE`, `arpaka custom check FILE` and
+  `arpaka check --source-dir DIR`. They report shift/reduce and reduce/reduce
+  conflicts, rules without an Action, changes to the Ruby source and warnings of
+  Lrama without generating a parser.
+- Source trees of Ruby 3.3 and 3.4 are compared with the `parse.y` of these releases,
+  no longer with that of the development revision.
 - `arpaka generate --ruby-source`, `arpaka generate --parse-y` and
   `arpaka sample generate` still work and will be removed in Arpaka 3.0.
 - Errors in a grammar are now reported with their position instead of a backtrace.

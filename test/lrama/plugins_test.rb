@@ -13,7 +13,8 @@ class PluginsTest < Test::Unit::TestCase
     name: "words", path: File.expand_path("../fixtures/plugins/word_list.rb", __dir__),
     constant: "WordList", class_name: "WORDS", source_files: %w[words LICENSE],
     options: [Arpaka::Plugins::Option.new(name: :case_mode, flag: "--case MODE", description: "Letter case",
-      values: %w[keep upper])])
+      values: %w[keep upper])],
+    checks: [Arpaka::Plugins::Check.new(name: :duplicates, description: "Repeated words", failure: false)])
 
   def setup
     @directory = Dir.mktmpdir
@@ -70,8 +71,8 @@ class PluginsTest < Test::Unit::TestCase
   test "input errors name what is expected" do
     grammar = File.join(RUBY_TREE, "parse.y")
     output = ["-o", path("output.rb")]
-    assert_cli_error(/expected generate or a frontend \(ruby, custom\)/)
-    assert_cli_error(/perl: expected generate or a frontend \(ruby, custom\)/, "perl", "generate", grammar, *output)
+    assert_cli_error(/expected generate, check or a frontend \(ruby, custom\)/)
+    assert_cli_error(/perl: expected generate, check or a frontend \(ruby, custom\)/, "perl", "generate", grammar, *output)
     assert_cli_error(/expected generate/, "ruby")
     assert_cli_error(/arpaka ruby\|custom generate FILE/, "generate", grammar, *output)
     assert_cli_error(/exactly one of FILE or --source-dir/, "ruby", "generate", *output)
@@ -134,6 +135,17 @@ class PluginsTest < Test::Unit::TestCase
     assert_equal("No words", error.message)
     error = assert_raise(ArgumentError) { Arpaka::Plugins.generate("words", file: path("words", "bug"), class_name: "X") }
     assert_equal("a bug", error.message)
+  end
+
+  test "a frontend outside Arpaka has its own checks" do
+    Arpaka::Plugins.register(WORD_LIST)
+    path("words", "a\nb\na\nb\n")
+    path("LICENSE", "")
+    expected = "warning [--duplicates]: a is repeated\nwarning [--duplicates]: b is repeated\nErrors: 0, warnings: 2\n"
+    assert_equal([0, expected, ""], run_cli("words", "check", path("words")))
+    assert_equal([0, "Using the words frontend\n#{expected}", ""], run_cli("check", "--source-dir", @directory, "--duplicates"))
+    assert_cli_error(/invalid option: --style/, "words", "check", path("words"), "--style")
+    assert_cli_error(/\Aarpaka: No words\n\z/, "words", "check", path("words", ""))
   end
 
   test "frontend names are unique and differ from commands" do

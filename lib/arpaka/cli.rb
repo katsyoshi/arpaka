@@ -25,14 +25,16 @@ module Arpaka
 
       if name == "generate"
         generate_without_name(args)
+      elsif name == "check"
+        check_without_name(args)
       elsif name == "sample"
         # The name of the custom frontend before Arpaka 2.3.
-        generate_named(Plugins["custom"].with(class_name: "SampleParser"), args, sample: true)
+        run_named(Plugins["custom"].with(class_name: "SampleParser", checks: []), args, sample: true)
       elsif Plugins[name]
-        generate_named(Plugins[name], args)
+        run_named(Plugins[name], args)
       else
         raise OptionParser::InvalidArgument,
-          "#{"#{name}: " if name}expected generate or a frontend (#{Plugins.names.join(", ")})"
+          "#{"#{name}: " if name}expected generate, check or a frontend (#{Plugins.names.join(", ")})"
       end
     end
 
@@ -42,9 +44,12 @@ module Arpaka
       <<~TEXT
         Usage: arpaka FRONTEND generate FILE --output FILE [options]
                arpaka [FRONTEND] generate --source-dir DIR --output FILE [options]
+               arpaka FRONTEND check FILE [options]
+               arpaka [FRONTEND] check --source-dir DIR [options]
 
         Frontends: #{Plugins.names.join(", ")}
-        Run `arpaka FRONTEND generate --help` for the options of a frontend.
+        Run `arpaka FRONTEND generate --help` or `arpaka FRONTEND check --help` for the
+        options of a frontend.
         Without a frontend, the source tree decides which one is used.
 
         Older forms, kept until Arpaka 3.0:
@@ -59,20 +64,42 @@ module Arpaka
       0
     end
 
-    def generate_named(frontend, args, **forms)
-      unless ["generate", "--help", "-h"].include?(args.first)
-        raise OptionParser::InvalidArgument, "expected generate"
+    def run_named(frontend, args, **forms)
+      commands = frontend.checks.empty? ? %w[generate] : %w[generate check]
+      unless [*commands, "--help", "-h"].include?(args.first)
+        raise OptionParser::InvalidArgument, "expected #{commands.join(" or ")}"
       end
 
-      args.shift if args.first == "generate"
-      generate(frontend, args, **forms)
+      command = args.shift if commands.include?(args.first)
+      command == "check" ? check(frontend, args) : generate(frontend, args, **forms)
+    end
+
+    def check_without_name(args)
+      if (directory = source_directory(args))
+        check(detect(directory), args)
+      elsif args.intersect?(["--help", "-h"])
+        show(usage)
+      elsif args.empty?
+        raise OptionParser::MissingArgument, SOURCE_DIR
+      else
+        reject_file_without_name("check", args)
+      end
+    end
+
+    def detect(directory)
+      frontend = Plugins.detect(directory)
+      @out.puts("Using the #{frontend.name} frontend")
+      frontend
+    end
+
+    def reject_file_without_name(command, args)
+      raise OptionParser::InvalidArgument,
+        "#{args.join(" ")}: name the frontend of the file: arpaka #{Plugins.names.join("|")} #{command} FILE"
     end
 
     def generate_without_name(args)
       if (directory = source_directory(args))
-        frontend = Plugins.detect(directory)
-        @out.puts("Using the #{frontend.name} frontend")
-        generate(frontend, args)
+        generate(detect(directory), args)
       elsif args.intersect?(["--help", "-h"])
         show(usage)
       else
@@ -98,10 +125,8 @@ module Arpaka
       force = false
       help = false
       parser = OptionParser.new do |opts|
-        opts.banner = banner(frontend)
-        unless frontend.source_files.empty?
-          opts.on("#{SOURCE_DIR} DIR", "Source tree with #{frontend.source_files.join(", ")}") { |v| arguments[:source_dir] = v }
-        end
+        opts.banner = banner(frontend, "generate", "--output FILE [options]")
+        source_dir_option(opts, frontend, arguments)
         if ruby
           opts.on("--ruby-source DIR") { |v| arguments[:source_dir] = v }
           opts.on("--parse-y FILE") { |v| arguments[:file] = v }
@@ -120,22 +145,62 @@ module Arpaka
       parser.parse!(args)
       return show(parser) if help
 
-      if ruby && !args.empty?
-        raise OptionParser::InvalidArgument,
-          "#{args.join(" ")}: name the frontend of the file: arpaka #{Plugins.names.join("|")} generate FILE"
-      end
-      arguments[:file] = args.shift unless arguments.key?(:file) || args.empty?
-      raise OptionParser::InvalidArgument, args.join(" ") unless args.empty?
-
-      check_input(frontend, arguments, ruby: ruby)
+      reject_file_without_name("generate", args) if ruby && !args.empty?
+      take_input(frontend, args, arguments, ruby: ruby)
       raise OptionParser::MissingArgument, "--output" unless output
 
       write(File.expand_path(output), force: force) { Plugins.generate(frontend.name, **arguments) }
     end
 
-    def banner(frontend)
+    # Reports all findings of the chosen checks. Without an option, all checks run.
+    def check(frontend, args)
+      arguments = {}
+      names = []
+      help = false
+      parser = OptionParser.new do |opts|
+        opts.banner = banner(frontend, "check", "[options]")
+        source_dir_option(opts, frontend, arguments)
+        opts.separator("Checks (default: all):")
+        frontend.checks.each do |check|
+          opts.on(check.flag, "#{check.description}#{" (warning)" unless check.failure}") { names << check.name }
+        end
+        opts.separator("Other options:")
+        opts.on("-h", "--help", "Show usage") { help = true }
+      end
+      parser.parse!(args)
+      return show(parser) if help
+
+      take_input(frontend, args, arguments)
+      checks = names.empty? ? frontend.checks : frontend.checks.select { |check| names.include?(check.name) }
+      findings = Plugins.check(frontend.name, checks: checks.map(&:name), **arguments)
+      report(checks.to_h { |check| [check, findings.fetch(check.name)] })
+    end
+
+    def report(findings)
+      findings.each do |check, messages|
+        messages.each { |message| @out.puts("#{check.failure ? "error" : "warning"} [#{check.flag}]: #{message}") }
+      end
+      errors, warnings = findings.partition { |check, _| check.failure }.map { |group| group.sum { |_, messages| messages.length } }
+      @out.puts("Errors: #{errors}, warnings: #{warnings}")
+      errors.zero? ? 0 : 1
+    end
+
+    def source_dir_option(opts, frontend, arguments)
+      return if frontend.source_files.empty?
+
+      opts.on("#{SOURCE_DIR} DIR", "Source tree with #{frontend.source_files.join(", ")}") { |v| arguments[:source_dir] = v }
+    end
+
+    def take_input(frontend, args, arguments, ruby: false)
+      arguments[:file] = args.shift unless arguments.key?(:file) || args.empty?
+      raise OptionParser::InvalidArgument, args.join(" ") unless args.empty?
+
+      check_input(frontend, arguments, ruby: ruby)
+    end
+
+    def banner(frontend, command, options)
       input = frontend.source_files.empty? ? "FILE" : "(FILE | #{SOURCE_DIR} DIR)"
-      "Usage: arpaka #{frontend.name} generate #{input} --output FILE [options]"
+      "Usage: arpaka #{frontend.name} #{command} #{input} #{options}"
     end
 
     def check_input(frontend, arguments, ruby:)

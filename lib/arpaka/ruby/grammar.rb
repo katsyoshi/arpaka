@@ -25,19 +25,33 @@ module Arpaka::Ruby::Grammar
 
   def self.load_upstream(ruby_source)
     vendor = File.expand_path(ruby_source)
-    manifest = JSON.parse(File.read(File.join(__dir__, "source.json")))
-    raise ::Arpaka::Error, "Unexpected upstream revision" unless manifest.fetch("revision") == REVISION
     source = remove_token_ids(File.read(File.join(vendor, "parse.y")))
     grammar = parse(source, File.join(vendor, "parse.y"))
     profile = ::Arpaka::Ruby::Profile.select(grammar)
-    profile.fetch("source_files", manifest.fetch("files")).each do |path, digest|
-      actual = Digest::SHA256.file(File.join(vendor, path)).hexdigest
-      next if actual == digest
-
-      warn "Arpaka: Ruby source differs from the recorded profile: #{path}; " \
-        "expected SHA256 #{digest}, got #{actual}."
-    end
+    source_changes(profile, source_paths(profile, vendor)).each { |message| warn "Arpaka: #{message}" }
     [grammar, inventory(grammar)]
+  end
+
+  def self.source_paths(profile, directory)
+    recorded_files(profile).to_h { |name, _| [name, File.join(directory, name)] }
+  end
+
+  # Messages for the files, given by name, that differ from the recorded ones.
+  def self.source_changes(profile, paths)
+    recorded = recorded_files(profile)
+    paths.filter_map do |name, path|
+      actual = Digest::SHA256.file(path).hexdigest
+      next if actual == recorded.fetch(name)
+
+      "Ruby source differs from the recorded profile: #{name}; expected SHA256 #{recorded.fetch(name)}, got #{actual}."
+    end
+  end
+
+  def self.recorded_files(profile)
+    manifest = JSON.parse(File.read(File.join(__dir__, "source.json")))
+    raise ::Arpaka::Error, "Unexpected upstream revision" unless manifest.fetch("revision") == REVISION
+
+    profile.fetch("source_files", manifest.fetch("files"))
   end
 
   def self.load_parse_y(parse_y)

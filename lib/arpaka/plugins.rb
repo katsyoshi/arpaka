@@ -6,16 +6,30 @@ module Arpaka
   # A frontend generates parsers for one kind of grammar. Its declaration below is
   # plain data, so that Arpaka can choose a frontend and show its options without
   # loading it. The implementation is loaded into a new Ruby Box for each call and
-  # responds to `generate` with keyword arguments: `class_name`, either `file` or
-  # `source_dir`, and its own options. It returns the generated source and reports
-  # expected failures as Lrama::Ruby::Error.
+  # responds to two methods. Both take either `file` or `source_dir`:
+  #
+  # - `generate` also takes `class_name` and the options of the frontend, and returns
+  #   the generated source.
+  # - `check` also takes `checks`, a list of check names, and returns a Hash from
+  #   these names to the messages of their findings.
+  #
+  # Expected failures, such as an invalid grammar, are Lrama::Ruby::Error.
   module Plugins
     # `flag` and `values` are arguments of OptionParser#on.
     Option = Data.define(:name, :flag, :description, :values)
 
+    # Findings of a check with `failure` make the command fail. Others are warnings.
+    Check = Data.define(:name, :description, :failure) do
+      def flag = "--#{name.to_s.tr("_", "-")}"
+    end
+
+    CONFLICTS = Check.new(name: :conflicts, failure: true,
+      description: "Unexpected shift/reduce and reduce/reduce conflicts")
+    STYLE = Check.new(name: :style, failure: false, description: "Warnings of Lrama, such as unused precedence")
+
     # A directory is a source tree of the frontend if it has all `source_files`. A
     # frontend without `source_files` accepts only a grammar file.
-    Frontend = Data.define(:name, :path, :constant, :class_name, :source_files, :options)
+    Frontend = Data.define(:name, :path, :constant, :class_name, :source_files, :options, :checks)
 
     # Frontend names share their position on the command line with commands.
     COMMANDS = %w[generate check help plugin version].freeze
@@ -57,9 +71,19 @@ module Arpaka
       end
 
       def generate(name, **arguments)
+        call(name, :generate, "generation", **arguments)
+      end
+
+      def check(name, **arguments)
+        call(name, :check, "checks", **arguments)
+      end
+
+      private
+
+      def call(name, method, purpose, **arguments)
         frontend = @frontends.fetch(name)
         unless ::Ruby::Box.enabled?
-          raise Error, "Ruby Box is required for generation. Start Ruby with RUBY_BOX=1."
+          raise Error, "Ruby Box is required for #{purpose}. Start Ruby with RUBY_BOX=1."
         end
 
         box = ::Ruby::Box.new
@@ -69,7 +93,7 @@ module Arpaka
         box.require(frontend.path)
         implementation = frontend.constant.split("::").reduce(box) { |scope, constant| scope.const_get(constant) }
         begin
-          implementation.generate(**arguments)
+          implementation.public_send(method, **arguments)
         rescue box::Lrama::Ruby::Error => error
           # Classes of the box are unknown to the caller.
           raise Error, error.message
@@ -86,6 +110,12 @@ module Arpaka
       options: [
         Option.new(name: :ast_type, flag: "--ast-type TYPE", description: "AST output type (default: detailed)",
           values: %w[detailed structured])
+      ],
+      checks: [
+        CONFLICTS,
+        Check.new(name: :missing_actions, failure: true, description: "Rules without an Action"),
+        Check.new(name: :upstream_changes, failure: false, description: "Differences from the Ruby source recorded in Arpaka"),
+        STYLE
       ]
     ))
     register(Frontend.new(
@@ -94,7 +124,8 @@ module Arpaka
       constant: "Arpaka::Plugins::Custom",
       class_name: "Parser",
       source_files: [],
-      options: []
+      options: [],
+      checks: [CONFLICTS, STYLE]
     ))
   end
 end

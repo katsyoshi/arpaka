@@ -14,4 +14,11 @@ module WordList
     words.map!(&:upcase) if case_mode == "upper"
     "#{class_name} = #{words.inspect}\n"
   end
+
+  def self.check(checks:, file: nil, source_dir: nil)
+    words = File.readlines(file || File.join(source_dir, "words"), chomp: true)
+    raise Lrama::Ruby::Error, "No words" if words.empty?
+
+    checks.to_h { |name| [name, name == :duplicates ? words.tally.filter_map { |word, count| "#{word} is repeated" if count > 1 } : []] }
+  end
 end
