@@ -40,15 +40,17 @@ jobs:
       - name: Run the default task
         env:
           RUBY_BOX: '1'
-          PBT_CASES: '1000'
         run: bundle exec rake
 
-  # Looks for new counterexamples with another seed every day. A new attempt of the
-  # same run uses the same seed.
+  # Pull requests and pushes use a fixed seed, so that a failure comes from the
+  # change. The daily run looks for new counterexamples with another seed. A new
+  # attempt of the same run uses the same seed.
   property:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     name: Property-based tests (Ruby ${{ matrix.ruby }})
+    env:
+      PBT_SEED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || '1' }}
+      PBT_CASES: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '10000' || '1000' }}
     strategy:
       fail-fast: false
       matrix:
@@ -72,13 +74,9 @@ jobs:
         shell: bash
         env:
           RUBY_BOX: '1'
-          PBT_SEED: ${{ github.run_id }}
-          PBT_CASES: '10000'
         run: bundle exec rake test:property 2>&1 | tee property.log
       - name: Record the seed and the results
         if: always()
-        env:
-          PBT_SEED: ${{ github.run_id }}
         run: |
           {
             echo "Seed: $PBT_SEED"

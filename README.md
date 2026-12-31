@@ -369,8 +369,9 @@ number of cases of each property and `PBT_SEED` the seed, which is 1 by default:
 RUBY_BOX=1 PBT_SEED=42 PBT_CASES=1000 bundle exec rake test:property
 ```
 
-Pull requests run 1,000 cases with the default seed. The daily run has 10,000 cases
-and uses its run ID as the seed, which is in the summary of the run.
+CI runs these tests in jobs of their own. Pull requests run 1,000 cases with the
+default seed. The daily run has 10,000 cases and uses its run ID as the seed. The
+summary of the run shows the seed.
 
 A failure shows the property, the seed, the number of the case, the input before and
 after shrinking, both results and a command that reproduces it. The inputs of a
