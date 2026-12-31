@@ -13,7 +13,9 @@
    # Older profiles represent `f(a: 1)` like `f({a: 1})`.
    "separate_keyword_arguments" => true,
    "alternatives_after_capture" => true,
-   "unique_keyword_rest" => true
+   "unique_keyword_rest" => true,
+   # `/a/en` has no encoding to check: since 4.1, a last `n` drops `e`, `s` and `u`.
+   "n_drops_regexp_encoding" => true
  },
  "rules" => {
    ["opt_call_args", ["args", "','", "assocs", "','"]] =>

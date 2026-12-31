@@ -29,8 +29,10 @@
   - the literals `0d10`, `0b1r`, `42ri`, `<<""` and `%\a\`;
   - `+1` in patterns;
   - the empty escape `"\u{}"`;
+  - `/é/n` in a binary source, `x.*?a` and `é - 1` in a binary source;
   - heredocs in sources whose encoding is not UTF-8 or US-ASCII.
 - Fixed wrong ASTs:
+  - a backslash before a non-ASCII character is not part of a regexp, as in `/\é/`;
   - `+2.abs` calls `abs` on `+2`, as `-2.abs` does on `-2`;
   - `((a, b)) = c` and `a, *b, (c, d) = e` keep the nested targets;
   - `yield[1]`, `yield::A`, `yield - 1` and other operators after `yield` do not
@@ -58,6 +60,10 @@
   - floats with a leading zero, such as `00.1` and `08.0`;
   - `it` and `_1` in the default values of a parameter list, as in `->(x = it) { x }`;
   - assignments to `_1` to `_9` and parameters with these names;
+  - regexp options `e`, `s`, `u` and `n` that do not fit the pattern, as in `/é/e`,
+    and `/` in a character class, as in `/[/]/`;
+  - non-ASCII characters in a US-ASCII source, except in comments and after `__END__`;
+  - `a.||` and `a.&&`;
   - constants and instance, class and global variables as parameter names, as in
     `def f(A)` and `proc { |@a| }`, and labels such as `A:` and `a?:`;
   - repeated `\C-` or `\M-` as in `"\C-\C-a"`, control characters after them, and a

@@ -136,6 +136,15 @@ class Ruby41ProfileTest < Test::Unit::TestCase
     end
   end
 
+  # The development revision checks the encoding of `/é/en`.
+  test "a last n drops the encoding of a regexp" do
+    source = "# encoding: binary\n/é/en"
+    assert_nothing_raised { frontend.parse(source) }
+    assert_raise(GeneratedRubyFrontend::LexerError) { GeneratedRubyFrontend.parse(source) }
+    assert_raise(frontend::LexerError) { frontend.parse("# encoding: binary\n/é/ne") }
+    assert_nothing_raised(source) { RubyVMReference.parse(source) } unless RUBY_VERSION < "4.1"
+  end
+
   test "keyword arguments are distinct from hash literals" do
     KeywordArgumentCompatibility::SOURCES.each do |source|
       assert_equal(KeywordArgumentCompatibility.prism(source),
