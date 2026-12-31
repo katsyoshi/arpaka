@@ -1284,7 +1284,7 @@ class ArpakaTest < Test::Unit::TestCase
       GeneratedRubyFrontend.parse("<<~TEXT\n  one\n    two\n  TEXT\n").statements.first)
     assert_equal(AST::StringLiteral.new("  one\n"),
       GeneratedRubyFrontend.parse("<<-TEXT\n  one\n    TEXT\n").statements.first)
-    assert_equal(AST::StringLiteral.new("one\r\ntwo\r\n"),
+    assert_equal(AST::StringLiteral.new("one\ntwo\n"),
       GeneratedRubyFrontend.parse("<<TEXT\r\none\r\ntwo\r\nTEXT\r\n").statements.first)
     assert_equal(AST::XStringLiteral.new("echo\n"),
       GeneratedRubyFrontend.parse("<<`TEXT`\necho\nTEXT\n").statements.first)
@@ -2056,6 +2056,137 @@ class ArpakaTest < Test::Unit::TestCase
     assert_match(/\A`(it|_[12])` is not allowed /, error.message, source)
     assert_match(reason, error.message, source)
     assert_equal(:tIDENTIFIER, error.token)
+  end
+
+  test "indentation of squiggly heredocs has tab stops" do
+    [
+      "\ta\n  b\n", "\ta\n        b\n", "    \n   \n", "  a\n\t\n    \n", " \ta\n\t b\n", "       \ta\n   b\n",
+      "\t\ta\n         b\n", "    a\n\tb\n", "  a\n \n", "\n  a\n", "a\n  b\n", "  \\ta\n    b\n", "\t\\  a\n  b\n",
+      "  a\\\n    b\n", "  a\\\nTXT\n  b\n", "  \v\n    a\n", "\t\#{1}\n   a\n", "  \#{1} a\n\tb \#{2}\n",
+      "    a \#{1 +\n 2} b\n  c\n", "    \#{\"x\n y\"}\n    z\n", "  \#{<<~A}\n      x\n    A\n    y\n", ""
+    ].each do |body|
+      assert_literal("<<~TXT\n#{body}  TXT\n")
+      assert_literal("<<~'TXT'\n#{body}  TXT\n") unless body.include?("\\\n") || body.include?("A\n")
+    end
+    assert_equal("\ta\nb\n", literal_value("<<~TXT\n\ta\n  b\nTXT\n"))
+    assert_equal("a\nb\n", literal_value("<<~TXT\n\ta\n        b\nTXT\n"))
+    assert_equal("\n\n", literal_value("<<~TXT\n    \n   \nTXT\n"))
+  end
+
+  test "a line after a backslash does not end a heredoc" do
+    ["<<TXT\na\\\nTXT\n", "<<~TXT\n  a\\\n  TXT\n", "<<-TXT\r\na\\\r\nTXT\r\n"].each do |source|
+      assert_raise(SyntaxError, source) { RubyVMReference.parse(source) }
+      assert_raise(GeneratedRubyFrontend::LexerError, source) { GeneratedRubyFrontend.parse(source) }
+      assert_literal("#{source}TXT\n")
+    end
+    assert_literal("<<'TXT'\na\\\nTXT\n")
+  end
+
+  test "CRLF of the source is a newline in literals" do
+    ["%q(a\r\nb)", "%Q(a\r\nb)", "'a\r\nb'", "\"a\r\nb\"", "\"a\#{\"b\r\nc\"}\r\n\"", "%q(a\r\nb\\\r\nc)", "'a\\\r\nb'",
+      "\"a\\\r\nb\"", "%w(a\r\nb\\\r\nc)", "%W(a\r\nb\\\r\nc)", "/a\r\nb/", "/a\\\r\nb/", "%r(a\r\nb)", ":\"a\r\nb\"",
+      "<<TXT\r\na\r\nTXT\r\n", "<<'TXT'\r\na\\\r\nTXT\r\n", "<<~TXT\r\n  a\r\n\tb\r\n  TXT\r\n", "<<~TXT\r\n  \r\n \r\nTXT\r\n",
+      "<<~TXT\r\n  a\#{\"b\r\n c\"}\r\nTXT\r\n", "\"a\" \\\r\n\"b\"", "?\\\r\n", "?\\\n"].each { |source| assert_literal(source) }
+    assert_equal("a\nb", literal_value("%q(a\r\nb)"))
+    assert_equal("a\n", literal_value("<<TXT\r\na\r\nTXT\r\n"))
+    assert_equal(GeneratedRubyFrontend.parse("a = 1 + \\\n 2\n"), GeneratedRubyFrontend.parse("a = 1 + \\\r\n 2\r\n"))
+  end
+
+  test "other carriage returns are kept" do
+    ["\"a\rb\"", "\"a\r\r\nb\"", "\"a\\r\\nb\"", "\"a\\r\r\nb\"", "\"a\\\rb\"", "'a\\r\\n\rb'", "%q(\r)", "/a\rb/",
+      "<<TXT\na\rb\r\r\nTXT\n", "<<~'TXT'\n  a\rb\r\r\nTXT\n", "<<TXT\n\\r\\n\nTXT\n"].each { |source| assert_literal(source) }
+    assert_equal("\r\n", literal_value("\"\\r\\n\""))
+    assert_equal("a\r\n", literal_value("<<TXT\r\na\\r\r\nTXT\r\n"))
+  end
+
+  FORWARDED = ["f(...)", "f(1, ...)", "super(...)", "x&.f(...)", "f(*)", "f(1, *)", "[*]", "a[*]", "yield(*)", "f(**)",
+    "{**}", "f(k: 1, **)", "f(&)", "x.f(&)", "f(*, **, &)", "\"\#{f(*)}\"", "f(...) { }", "f(&) { }"].freeze
+  FORWARDING_PARAMETERS = ["", "*", "**", "&", "...", "*a", "**kw", "&b", "*, **, &", "a, b = 1, ..."].freeze
+  FORWARDING_SCOPES = ["%s", "proc { %s }", "->(x) { %s }", "proc { |*| %s }", "->(**) { %s }", "proc { |&| proc { %s } }",
+    "proc { |*a| %s }", "def g; %s; end", "class << self; %s; end", "def g(*, **, &); %s; end"].freeze
+
+  def self.forwarding_sources
+    calls = FORWARDED.product(FORWARDING_SCOPES).map { |call, scope| format(scope, call) }
+    calls + FORWARDING_PARAMETERS.product(calls).map { |parameters, call| "def m(#{parameters}); #{call}; end" }
+  end
+
+  test "arguments are forwarded only from parameters of the method" do
+    valid, invalid = self.class.forwarding_sources.partition { |source| valid_ruby?(source) }
+    assert_operator(valid.length, :>, 100)
+    assert_empty(valid.reject { |source| accepted?(source) })
+    assert_empty(invalid.select { |source| accepted?(source) })
+  end
+
+  test "forwarding errors name the reason" do
+    {
+      "f(...)" => "no `...` parameter", "def f(...); def h; g(...); end; end" => "no `...` parameter",
+      "f(*)" => "no anonymous `*` parameter", "def f(**kw); g(**); end" => "no anonymous `**` parameter",
+      "def f(...); g(&); end" => "no anonymous `&` parameter",
+      "def f(*); proc { |*| g(*) }; end" => "anonymous `*` is also a parameter of the block",
+      "->(...) { f(...) }" => "`...` is not allowed as a lambda parameter",
+      "def f(...); ->(a, ...) { }; end" => "`...` is not allowed as a lambda parameter",
+      "def f(*a, ...); end" => "`...` is not allowed after a rest parameter",
+      "def f(a, *, b, ...); end" => "`...` is not allowed after a rest parameter",
+      "def f(...); g(...) { }; end" => "both a block argument and a block are given",
+      "f(&b) do end" => "both a block argument and a block are given",
+      "def f(a = g(*), *); end" => "no anonymous `*` parameter"
+    }.each do |source, message|
+      assert_name_error(/\A#{Regexp.escape(message)}\z/, source)
+    end
+  end
+
+  test "parameters that can be forwarded can be declared in all places" do
+    ["def f(a, (b, *c), ...); g(...); end", "def f ...\n g(...)\nend", "def self.f ...\n g(...)\nend", "def f a, ...\n g(...)\nend",
+      "def f(...) = g(...)", "def f(*, a: g(*)); end", "def f(a = b.c...2); end", "def f(a = 1...2); end",
+      "def f(*) = ->(*a) { g(*) }", "f(g(&b)) { }", "f(&b).g { }"].each { |source| assert_valid(source) }
+  end
+
+  test "names of numbered parameters cannot be method names" do
+    (1..9).each do |number|
+      ["def _#{number}; end", "def self._#{number}; end", "def _#{number}() = 1", "def a._#{number}(b) = 1",
+        "def (a)._#{number}; end"].each { |source| assert_name_error(/\A`_#{number}` is reserved for numbered parameters\z/, source) }
+    end
+    ["def _10; end", "def self._10; end", "def _0; end", "def _1=(a); end", "def self._1=(a); end", "def _1?; end", "def _1!; end",
+      "def __1; end", "def _1a; end", "a._1", "alias _1 b", "undef _1"].each { |source| assert_valid(source) }
+  end
+
+  def valid_ruby?(source)
+    RubyVMReference.parse(source)
+    true
+  rescue SyntaxError
+    false
+  end
+
+  def accepted?(source)
+    GeneratedRubyFrontend.parse(source)
+    true
+  rescue GeneratedRubyFrontend::ParseError
+    false
+  end
+
+  # Compares with the value that Ruby's own parse.y gives, not with Prism.
+  def assert_literal(source)
+    expected = RubyVM::InstructionSequence.compile_parsey(source).eval
+    expected = expected.source if expected.is_a?(Regexp)
+    expected = expected.name if expected.is_a?(Symbol)
+    assert_equal(expected, literal_value(source), source.dump)
+  end
+
+  def literal_value(source)
+    evaluate_literal(GeneratedRubyFrontend.parse(source).statements.last)
+  end
+
+  def evaluate_literal(node)
+    case node
+    when String then node
+    when Symbol then node.name
+    when Array then node.map { |part| evaluate_literal(part) }.join
+    when AST::ArrayLiteral then node.elements.map { |element| evaluate_literal(element) }
+    when AST::InterpolatedString, AST::DynamicSymbol then evaluate_literal(node.parts)
+    when AST::Binary then (evaluate_literal(node.left).to_i + evaluate_literal(node.right).to_i).to_s
+    when AST::Literal then node.value.to_s
+    else evaluate_literal(node.value)
+    end
   end
 
   # A Ractor may read a constant only when its value is frozen all the way down.

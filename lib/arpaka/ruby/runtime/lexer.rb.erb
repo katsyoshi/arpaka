@@ -310,7 +310,7 @@ class Lexer
     @text_encoding = name == Encoding::BINARY.name ? Encoding::BINARY : Encoding::UTF_8
   end
 
-  # A fragment is a part of a source, such as the body of a heredoc.
+  # A fragment is a part of a source, such as the name in `"#@name"`.
   def initialize(source, filename: "(ruby)", initial_line: 1, track_offsets: false, record_history: false, fragment: false)
     @track_offsets = track_offsets
     unless source.is_a?(String)
@@ -530,8 +530,9 @@ class Lexer
   def skip_space_and_comments
     loop do
       skip_blanks
-      if byte == 92 && byte(1) == 10
-        advance(2)
+      if byte == 92 && escaped_line_break?
+        advance
+        source_character
         next
       end
       if embedded_document?(@index)
@@ -779,6 +780,12 @@ class Lexer
     @context.method_header = false
   end
 
+  # Whether the parameters of a method can start here, without parentheses.
+  def after_method_name?
+    @context.method_header && @context.definition_depth == @context.delimiter_depth &&
+      [:keyword_def, ".", :tCOLON2].include?(@previous_previous)
+  end
+
   # `def name = value` has no `end`.
   def endless_definition?
     @context.definition_depth == @context.delimiter_depth &&
@@ -1023,9 +1030,12 @@ class Lexer
     command_character = true if @previous == :tCHAR && start.positive? && [9, 32].include?(@source.getbyte(start - 1))
     command_character = false if command_character && ternary_question?(start)
     return operator_or_punctuation(start) unless (@context.begin_expression || command_character) &&
-      byte(1) && byte(1) != 32 && byte(1) != 10
+      byte(1) && !whitespace_byte?(byte(1))
     advance
-    value = if byte == 92
+    value = if byte == 92 && escaped_line_break?
+      advance
+      source_character
+    elsif byte == 92
       escape_sequence(start)
     else
       length = utf8_character_length(byte)
@@ -1079,7 +1089,22 @@ class Lexer
     fail!("invalid UTF-8 character")
   end
 
+  # A line break of the source is one "\n" in a literal, also if it is CRLF.
+  def crlf?
+    byte == 13 && byte(1) == 10
+  end
+
+  # Whether a line break follows the current character.
+  def escaped_line_break?
+    byte(1) == 10 || byte(1) == 13 && byte(2) == 10
+  end
+
   def source_character
+    if crlf?
+      advance(2)
+      return "\n"
+    end
+
     length = utf8_character_length(byte)
     value = @source.byteslice(@index, length).force_encoding(@text_encoding)
     advance(length)
@@ -1088,7 +1113,7 @@ class Lexer
 
   def escaped_character
     value = byte
-    if value >= 0x80
+    if value >= 0x80 || crlf?
       source_character
     else
       advance
@@ -1099,10 +1124,10 @@ class Lexer
   # Appends the current character and the ones after it that no literal treats
   # specially.
   def append_source_characters(result, closing = nil, opening = nil)
-    return result << source_character if byte == 10
+    return result << source_character if byte == 10 || byte == 13
 
     index = @index + 1
-    while (value = @source.getbyte(index)) && value != 10 && value != 92 && value != 35 &&
+    while (value = @source.getbyte(index)) && value != 10 && value != 13 && value != 92 && value != 35 &&
         value != closing && value != opening
       index += 1
     end
@@ -1186,13 +1211,9 @@ class Lexer
   def escape_sequence(start, mode: :double, quote: nil, delimiters: [])
     advance
     fail!("unterminated escape", start) if eof?
-    value = byte
+    value = crlf? ? 10 : byte
     escaped = escaped_character
     if mode == :word || mode == :word_double
-      if value == 13 && byte == 10
-        advance
-        return "\n"
-      end
       return "\n" if value == 10
     end
     case mode
@@ -1221,10 +1242,6 @@ class Lexer
 
   def double_quoted_escape(value, escaped, start, quote:, delimiters:)
     return "" if value == 10
-    if value == 13
-      advance if byte == 10
-      return ""
-    end
     return "\n" if value == 110
     return "\t" if value == 116
     return "\r" if value == 114
@@ -1360,8 +1377,8 @@ class Lexer
         end
         advance
         fail!("unterminated regexp", start) if eof?
-        if byte == 10
-          advance
+        if byte == 10 || crlf?
+          source_character
           next
         end
         result << "\\" unless byte == 47
@@ -1395,6 +1412,8 @@ class Lexer
         tokens << [:tSTRING_CONTENT, result] unless result.empty?
         force_regexp_encoding(tokens, metadata)
         return [interpolated ? tokens : result, metadata]
+      elsif crlf?
+        result << source_character
       else
         result << value.chr
         advance
@@ -1600,40 +1619,6 @@ class Lexer
     fail!("unterminated percent literal", start)
   end
 
-  def interpolated_content_tokens(source, start, line, segments)
-    source = source.dup.force_encoding(Encoding::UTF_8)
-    lexer = self.class.new(source, filename: @filename, initial_line: line, track_offsets: @track_offsets, fragment: true)
-    lexer.context.local_scope = @context.local_scope
-    lexer.source_encoding = @source_encoding
-    tokens = lexer.send(:read_interpolated_body, start)
-    return tokens unless @track_offsets
-
-    tokens.map { |name, value, offsets| offsets ? [name, value, source_offsets(offsets, segments)] : [name, value] }
-  end
-
-  def read_interpolated_body(start)
-    tokens = []
-    literal = source_string
-    until eof?
-      value = byte
-      if value == 92
-        literal << escape_sequence(start, mode: :double)
-      elsif value == 35 && byte(1) == 123
-        tokens << [:tSTRING_CONTENT, literal] unless literal.empty?
-        tokens.concat(braced_interpolation_tokens(start))
-        literal = source_string
-      elsif value == 35 && (length = shorthand_interpolation_length)
-        tokens << [:tSTRING_CONTENT, literal] unless literal.empty?
-        literal = source_string
-        tokens.concat(shorthand_interpolation_tokens(start, length))
-      else
-        append_source_characters(literal)
-      end
-    end
-    tokens << [:tSTRING_CONTENT, literal] unless literal.empty?
-    tokens
-  end
-
   def braced_interpolation_tokens(start)
     opening = [@index, @index + 2]
     advance(2)
@@ -1711,8 +1696,7 @@ class Lexer
     tokens
   end
 
-  # Segments are [offset in derived text, offset in this source] pairs. Heredoc
-  # bodies are lexed from text that omits parts of the source.
+  # Segments are [offset in derived text, offset in this source] pairs.
   def source_offsets(offsets, segments)
     first, last, *marker = offsets
     translate = lambda do |position|
@@ -1804,74 +1788,130 @@ class Lexer
     end
     # RubyVM locates a heredoc at its header, not at its body.
     @heredoc_header_offsets = [start, @index, :heredoc] if @track_offsets
-    body = read_pending_heredoc_body(delimiter, indent, squiggly, start)
-    content_tokens = if quote == 39
-      [[:tSTRING_CONTENT, body]]
-    else
-      interpolated_content_tokens(body, start, @heredoc_body_line, @heredoc_body_segments)
-    end
+    content_tokens = read_pending_heredoc_body(delimiter, start, indent: indent, squiggly: squiggly, raw: quote == 39)
     @pending = content_tokens + [[:tSTRING_END, nil]]
     [quote == 96 ? :tXSTRING_BEG : :tSTRING_BEG, nil]
   end
 
   # Reads the body from the lines below and returns to the end of the header, so
   # that the rest of the line is lexed as usual.
-  def read_pending_heredoc_body(delimiter, indent, squiggly, start)
+  def read_pending_heredoc_body(delimiter, start, **options)
     header = [@index, @line, @column]
     line_end = @source.index("\n", @index)
     fail!("unterminated heredoc", start) unless line_end
 
     @index, @line = @heredoc_resume ? @heredoc_resume.drop(1) : [line_end + 1, @line + 1]
+    @column = 0
     @heredoc_resume = nil
-    @heredoc_body_line = @line
-    body = read_heredoc_body(delimiter, indent, squiggly, start)
+    tokens = read_heredoc_body(delimiter, start, **options)
     @heredoc_resume = [line_end, @index, @line]
     @index, @line, @column = header
-    body
+    tokens
   end
 
-  def read_heredoc_body(delimiter, indent, squiggly, start)
-    body = +""
-    line_starts = []
+  # A line that follows a backslash at the end of a line is not the terminator.
+  # `<<~` removes the smallest indentation, which is known only at the end, so that
+  # the blanks at the start of each line are separate parts until then.
+  def read_heredoc_body(delimiter, start, indent:, squiggly:, raw:)
+    parts = []
+    width = Float::INFINITY
+    continued = false
     loop do
-      line_start = @index
-      skip_to_line_end
-      line = @source.byteslice(line_start, @index - line_start)
-      line_without_cr = line.delete_suffix("\r")
-      terminator = indent ? line_without_cr.sub(/\A[ \t]*/, "") : line_without_cr
-      if terminator == delimiter
-        advance if byte == 10
-        break
-      end
-      line_starts << line_start
-      body << line << "\n"
-      advance if byte == 10
       fail!("unterminated heredoc", start) if eof?
+      break if !continued && skip_heredoc_terminator(delimiter, indent)
+
+      if squiggly
+        length, column = leading_blanks(@index)
+        parts << [:blanks, @source.byteslice(@index, length)]
+        move_to(@index + length)
+        # Lines of only blanks do not count. Without other lines they become empty.
+        width = [width, column].min unless byte == 10 || crlf?
+      end
+      continued = raw ? read_raw_heredoc_line(parts) : read_heredoc_line(parts, start)
     end
-    body = body.force_encoding(@source_encoding)
-    result = squiggly ? dedent_heredoc(body) : body
-    @heredoc_body_segments = heredoc_body_segments(body, result, line_starts) if @track_offsets
-    result
+    join_heredoc_parts(parts, width, raw)
   end
 
-  def heredoc_body_segments(body, result, line_starts)
-    offset = 0
-    body.lines.zip(result.lines, line_starts).map do |original, line, line_start|
-      segment = [offset, line_start + original.bytesize - line.bytesize]
-      offset += line.bytesize
-      segment
-    end
+  def skip_heredoc_terminator(delimiter, indent)
+    line_start = @index
+    line_end = @source.byteindex("\n", @index) || @source.bytesize
+    line = @source.byteslice(line_start, line_end - line_start).delete_suffix("\r")
+    line = line.sub(/\A[ \t]*/, "") if indent
+    return false unless line == delimiter
+
+    skip_to_line_end
+    advance unless eof?
+    true
   end
 
-  def dedent_heredoc(body)
-    indents = body.lines.filter_map do |line|
-      next if line.strip.empty?
-      line[/\A[ \t]*/].bytesize
-    end
-    return body if indents.empty?
+  def read_raw_heredoc_line(parts)
+    line_start = @index
+    skip_to_line_end
+    line = @source.byteslice(line_start, @index - line_start).delete_suffix("\r")
+    parts << [:text, line << "\n"]
+    advance unless eof?
+    false
+  end
 
-    width = indents.min
-    body.lines.map { |line| line.sub(/\A[ \t]{0,#{width}}/, "") }.join
+  # Returns whether a backslash continues the line.
+  def read_heredoc_line(parts, start)
+    until eof?
+      value = byte
+      if value == 92
+        continued = escaped_line_break?
+        parts << [:text, escape_sequence(start, mode: :double)]
+        return true if continued
+      elsif value == 35 && byte(1) == 123
+        parts.concat(braced_interpolation_tokens(start))
+      elsif value == 35 && (length = shorthand_interpolation_length)
+        parts.concat(shorthand_interpolation_tokens(start, length))
+      else
+        line_end = value == 10 || crlf?
+        text = source_string
+        append_source_characters(text)
+        parts << [:text, text]
+        return false if line_end
+      end
+    end
+    false
+  end
+
+  def join_heredoc_parts(parts, width, raw)
+    tokens = []
+    literal = source_string
+    parts.each do |part|
+      case part.first
+      when :blanks
+        literal << part.last.byteslice(leading_blanks(0, part.last, width).first..)
+      when :text
+        # Raw lines are bytes. The encoding of other parts depends on their escapes.
+        literal << (raw ? part.last.force_encoding(@source_encoding) : part.last)
+      else
+        tokens << [:tSTRING_CONTENT, literal] unless literal.empty?
+        literal = source_string
+        tokens << part
+      end
+    end
+    tokens << [:tSTRING_CONTENT, literal] if raw || !literal.empty?
+    tokens
+  end
+
+  # The bytes and columns of the blanks at a position, up to a column. A tab goes to
+  # the next multiple of eight and is not split.
+  def leading_blanks(index, text = @source, limit = Float::INFINITY)
+    column = 0
+    length = 0
+    while column < limit
+      following = case text.getbyte(index + length)
+      when 32 then column + 1
+      when 9 then (column / 8 + 1) * 8
+      end
+      break unless following && following <= limit
+
+      column = following
+      length += 1
+    end
+    [length, column]
   end
 
   def operator_or_punctuation(start)
@@ -1888,7 +1928,8 @@ class Lexer
         :tDSTAR
       elsif text == ".." && @context.begin_expression
         :tBDOT2
-      elsif text == "..." && (@context.begin_expression || [:tLPAREN, "(", ","].include?(@previous))
+      elsif text == "..." && (@context.begin_expression || [:tLPAREN, "(", ","].include?(@previous) ||
+        after_method_name?)
         :tBDOT3
       elsif text == "::" && (@context.begin_expression ||
         start.positive? && whitespace_byte?(@source.getbyte(start - 1)) && command_name?)

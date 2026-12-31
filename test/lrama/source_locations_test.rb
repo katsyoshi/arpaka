@@ -109,6 +109,22 @@ class SourceLocationsTest < Test::Unit::TestCase
     end)
   end
 
+  test "CRLF and removed indentation do not move ranges" do
+    body = "\t雪 \#{foo}\r\n  b \#{\"x\r\n \#{bar}\"}\r\n  \#@baz\r\n"
+    ["<<~TXT\r\n#{body}TXT\r\nqux", "%Q(a\r\n#{body})\r\nqux", "\"a\\\r\n#{body}\"\r\nqux", "<<TXT\r\n#{body}TXT\r\nqux"].each do |source|
+      result = GeneratedRubyFrontend.parse_with_locations(source)
+      string, last = result.ast.statements
+      foo, inner, baz = string.parts.grep_v(String)
+      bar = inner.parts.grep_v(String).first
+      { foo => "foo", bar => "bar", baz => "@baz", last => "qux" }.each do |node, text|
+        location = result.location(node)
+        before = source.byteslice(0, location.start_offset)
+        assert_equal(text, source.byteslice(location.start_offset...location.end_offset), source)
+        assert_equal([before.count("\n") + 1, before.lines.last.bytesize], [location.start_line, location.start_column], source) unless node == last
+      end
+    end
+  end
+
   test "every written node has a range" do
     LocationCompatibility::LOCATED_SOURCES.each do |source|
       assert_equal([], LocationCompatibility.unlocated(GeneratedRubyFrontend, source), source)
