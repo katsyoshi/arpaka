@@ -13,11 +13,10 @@ module Arpaka
         require_relative "../../lrama/ruby/backend"
         require_relative "../../lrama/ruby/action_code"
         begin
-          grammar = Lrama::Ruby::Backend.new.load(File.read(file), filename: file)
+          grammar, states = Lrama::Ruby::Backend.new.check(File.read(file), filename: file)
         rescue Lrama::Ruby::Backend::Error => error
           raise Error, error.message
         end
-        states = Lrama::Pipeline.new.compute_states(grammar)
         checks.to_h do |name|
           messages = case name
           when :conflicts then GrammarChecks.conflicts(states, file, grammar.expect || 0)
