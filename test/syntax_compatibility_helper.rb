@@ -4,6 +4,23 @@ require_relative "pattern_compatibility_helper"
 
 # General syntax shared by every supported Ruby grammar profile.
 module SyntaxCompatibility
+  # Sources that the grammar accepts but every version of Ruby rejects.
+  INVALID_SOURCES = [
+    "/(/", "/a{2,1}/", "1 => [a, a]", "1 => {a:, a:}", "1 => {a: 1, a: 2}", "1 => {A:}", "1 => {\"\#{x}\":}", "1 => ^x",
+    "case 1; in a | b; end", "1 => {a:} | 1", "1 => 1 | [2 | 3, a]", "1 => {**a} | 1", "def f; yield(&b); end",
+    "def f; yield 1 do end; end", "a&.b, c = 1, 2", "*a&.B = 1", "def f; A = 1; end", "def f; A::B = 1; end",
+    "def f; ::A = 1; end", "def f; b, A::C = 1; end", "def f; b, ::C = 1; end", "def f; b, C = 1; end", "def f; A ||= 1; end",
+    "def self.f; A = 1; end", "def f; class << self; end; A = 1; end"
+  ].freeze
+
+  # Valid sources that resemble the invalid ones.
+  VALID_SOURCES = [
+    "/\#{a}(/", "/a/imxo", "1 => [_a, _a]", "1 => {a: b, c: d}", "x = 1; 1 => ^x", "case 1; in a; in a; end", "1 => _a | _b",
+    "1 => 1 | 2 => a", "1 => a, *b", "def f; yield(1); end", "def f; yield(a { }); end", "a&.b = 1", "a.b, c = 1, 2",
+    "A = 1", "class X; A = 1; def f; A; end; B = 2; end", "def f; class << self; A = 1; end; end", "def f; A::B ||= 1; end",
+    "def f; ::A ||= 1; end"
+  ].freeze
+
   SOURCES = <<~'SOURCES'.lines(chomp: true).freeze
     foo(*a)
     foo(1, *a, 2)

@@ -118,6 +118,24 @@ class Ruby41ProfileTest < Test::Unit::TestCase
     end
   end
 
+  test "Ruby 4.1 rejects invalid code that the grammar accepts" do
+    SyntaxCompatibility::INVALID_SOURCES.each do |source|
+      assert_raise(frontend::ParseError, source) { frontend.parse(source) }
+    end
+    SyntaxCompatibility::VALID_SOURCES.each do |source|
+      assert_nothing_raised(source) { frontend.parse(source) }
+    end
+  end
+
+  test "variables in patterns are checked as in Ruby 4.1" do
+    ["1 => {a:, **a}", "1 => {**a} | 1", "1 => a | 1", "1 => 1 | [2 | 3, a]", "1 => [a, a]"].each do |source|
+      assert_raise(frontend::ParseError, source) { frontend.parse(source) }
+    end
+    ["1 => [a, 1 | 2]", "1 => {a: b, c: 1 | 2}", "1 => {_a:, **_a}", "1 => {a:, **b}", "1 => 1 | [2 | 3, _a]"].each do |source|
+      assert_nothing_raised(source) { frontend.parse(source) }
+    end
+  end
+
   test "keyword arguments are distinct from hash literals" do
     KeywordArgumentCompatibility::SOURCES.each do |source|
       assert_equal(KeywordArgumentCompatibility.prism(source),

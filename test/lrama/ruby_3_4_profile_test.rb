@@ -64,6 +64,19 @@ class Ruby34ProfileTest < Test::Unit::TestCase
     ].each { |source| assert_nothing_raised(source) { frontend.parse(source) } }
   end
 
+  test "Ruby 3.4 rejects invalid code that the grammar accepts" do
+    parse_y = ExternalSources.path("ruby_3_4") || omit("Run rake test:sources")
+
+    frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby34InvalidFrontend")
+    SyntaxCompatibility::INVALID_SOURCES.each do |source|
+      assert_raise(frontend::ParseError, source) { frontend.parse(source) }
+    end
+    # Ruby 4.0 rejects alternatives after a variable.
+    (SyntaxCompatibility::VALID_SOURCES + ["1 => [a, 1 | 2]", "1 => {a:, **a}"]).each do |source|
+      assert_nothing_raised(source) { frontend.parse(source) }
+    end
+  end
+
   test "Ruby 3.4 parameters agree with RubyVM" do
     parse_y = ExternalSources.path("ruby_3_4") || omit("Run rake test:sources")
 

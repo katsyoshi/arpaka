@@ -11,7 +11,9 @@
  },
  "runtime" => {
    # Older profiles represent `f(a: 1)` like `f({a: 1})`.
-   "separate_keyword_arguments" => true
+   "separate_keyword_arguments" => true,
+   "alternatives_after_capture" => true,
+   "unique_keyword_rest" => true
  },
  "rules" => {
    ["opt_call_args", ["args", "','", "assocs", "','"]] =>
@@ -44,7 +46,7 @@
    ["mrhs", ["args", "','", "splat"]] => ["ported", "@builder.append_arguments($1, $3)"],
    ["mrhs", ["splat"]] => ["ported", "[$1].freeze"],
    ["primary", ["k_class", "tLSHFT"], :midrule] => ["empty", "nil"],
-   ["primary", ["k_class", "tLSHFT", "@", "expr_value"], :midrule] => ["ported", "@builder.begin_scope"],
+   ["primary", ["k_class", "tLSHFT", "@", "expr_value"], :midrule] => ["ported", "@builder.begin_singleton_class_scope"],
    ["primary", ["k_class", "tLSHFT", "@", "expr_value", "@", "term", "bodystmt", "k_end"]] =>
      ["ported", "@builder.singleton_class_node($4, $7)"],
    ["k_for", ["keyword_for", "block_exits"]] => ["empty", "nil"],
@@ -66,7 +68,7 @@
    ["case_body", ["k_when", "match_args_when_arg_splat", "then", "compstmt_stmts", "cases"]] =>
      ["ported", "@builder.case_chain(@builder.when_node($2, $4), $5)"],
    ["p_alt", ["p_alt", "'|'", "p_alt_begin", "p_expr_basic"]] =>
-     ["ported", "@builder.pattern(:or, [@builder.pattern_value($1), @builder.pattern_value($4)])"],
+     ["ported", "@builder.alternative_pattern($1, $4)"],
    ["p_alt_begin", []] => ["empty", "nil"],
    ["match_args_arg_value_arg_splat", ["arg_value"]] => ["ported", "[$1].freeze"],
    ["match_args_arg_value_arg_splat", ["arg_splat"]] => ["ported", "[$1].freeze"],

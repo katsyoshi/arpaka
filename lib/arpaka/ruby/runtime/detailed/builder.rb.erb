@@ -5,9 +5,10 @@ class Builder
   # Local variables of one scope. A block also sees the variables of its parent.
   # `numbered_reads` has a read of a numbered parameter for each inner block that
   # contains one, at any depth. `parameters` has the names of the parameters that
-  # are declared so far by kind, or nil for one without a name.
-  LocalScope = Data.define(:names, :parent, :numbered_reads, :parameters) do
-    def initialize(names: {}, parent: nil, numbered_reads: [], parameters: {})
+  # are declared so far by kind, or nil for one without a name. `in_method` is
+  # whether the code runs when a method is called.
+  LocalScope = Data.define(:names, :parent, :numbered_reads, :parameters, :in_method) do
+    def initialize(names: {}, parent: nil, numbered_reads: [], parameters: {}, in_method: false)
       super
     end
 
@@ -15,16 +16,19 @@ class Builder
   end
   NUMBERED_PARAMETERS = (1..9).map { |number| :"_#{number}" }.freeze
   LOGICAL_OPERATORS = %i[and or && ||].freeze
-  private_constant :BlockBody, :LocalScope, :NUMBERED_PARAMETERS, :LOGICAL_OPERATORS
+  LOCAL_NAME = /\A(?![[:upper:][:digit:]])[[:word:][^[:ascii:]]]+\z/
+  private_constant :BlockBody, :LocalScope, :NUMBERED_PARAMETERS, :LOGICAL_OPERATORS, :LOCAL_NAME
 
   # Code that the grammar accepts but Ruby rejects, such as `->() { it }`. The node
   # is nil if the error is in the last symbol of the rule that is being reduced.
+  # `position` is the start of the error, where the lexer recorded it.
   class InvalidSyntax < StandardError
-    attr_reader :token, :state, :node
+    attr_reader :token, :state, :node, :position
 
-    def initialize(message, node = nil)
-      @token = :tIDENTIFIER
+    def initialize(message, node = nil, token: :tIDENTIFIER, position: nil)
+      @token = token
       @node = node
+      @position = position
       super(message)
     end
   end
@@ -40,6 +44,7 @@ class Builder
     @begin_bodies = {}.compare_by_identity
     @pattern_matches = {}.compare_by_identity
     @keyword_arguments = []
+    @pattern_variables = []
     @local_scopes = [LocalScope.new]
   end
 
@@ -303,6 +308,8 @@ class Builder
   end
 
   def block_call(call, body)
+    raise InvalidSyntax.new("a block is not allowed for `yield`") if call.is_a?(AST::Call) && call.name == :yield
+
     reject_two_blocks(call)
     if body.is_a?(BlockBody)
       AST::BlockCall.new(call, body.parameters, body.body, body.style)
@@ -518,12 +525,19 @@ class Builder
     if pattern.is_a?(String)
       pattern = pattern.dup.force_encoding(encoding || metadata[:source_encoding] || Encoding::UTF_8.name)
       # Escaped bytes make a regexp of a US-ASCII source binary.
-      binary = pattern.encoding == Encoding::US_ASCII && encoding.nil? && Regexp.new(pattern.b, options)
-      regexp = binary && binary.encoding == Encoding::BINARY ? binary : Regexp.new(pattern, options)
+      position = metadata[:position]
+      binary = pattern.encoding == Encoding::US_ASCII && encoding.nil? && compile_regexp(pattern.b, options, position)
+      regexp = binary && binary.encoding == Encoding::BINARY ? binary : compile_regexp(pattern, options, position)
       options = regexp.options
       encoding = regexp.encoding.name
     end
     AST::RegexpLiteral.new(pattern, options, encoding, metadata.fetch(:once, false))
+  end
+
+  def compile_regexp(pattern, options, position)
+    Regexp.new(pattern, options)
+  rescue RegexpError => error
+    raise InvalidSyntax.new(error.message, token: :tREGEXP_BEG, position: position)
   end
 
   def xstring(value)
@@ -739,13 +753,9 @@ class Builder
 <% if runtime.fetch("builder_methods", []).include?("pattern") -%>
   def pattern(kind, values)
     kind = kind.to_sym
-    values = Array(values)
-    declare_local(values.first) if kind == :rest && values.first.is_a?(Symbol)
-    AST::Pattern.new(kind, values.freeze)
+    AST::Pattern.new(kind, Array(values).freeze)
   end
 
-  # `value in pattern` evaluates to a boolean, unlike `value => pattern`.
-  # Match RubyVM by giving it explicit true and false branches.
   # `value => pattern`
   def pattern_match(expression, pattern)
     node = case_node(value(expression), [when_node([pattern_value(pattern)], [])], nil)
@@ -753,7 +763,8 @@ class Builder
     node
   end
 
-  # `value in pattern`
+  # `value in pattern` evaluates to a boolean, unlike `value => pattern`.
+  # Match RubyVM by giving it explicit true and false branches.
   def pattern_test(expression, pattern)
     case_node(value(expression), [when_node([pattern_value(pattern)], [literal(true)].freeze)], [literal(false)].freeze)
   end
@@ -780,9 +791,82 @@ class Builder
     <%= 'name == :it || ' if runtime.fetch("implicit_it", true) %>NUMBERED_PARAMETERS.include?(name)
   end
 
+  def begin_pattern
+    @pattern_variables << {}
+    begin_keyword_arguments(true)
+  end
+
+  def end_pattern(value = nil)
+    @pattern_variables.pop
+    end_keyword_arguments(value)
+  end
+
   def pattern_variable(name)
-    declare_local(name)
+    capture(name)
     pattern(:variable, [name])
+  end
+
+  # `*name`
+  def rest_pattern(name)
+    capture(name)
+    pattern(:rest, [name])
+  end
+
+  # `**name`
+  def keyword_rest_pattern(name)
+<% if runtime["unique_keyword_rest"] -%>
+    rest_pattern(name)
+<% else -%>
+    # Ruby before 4.1 accepts `{a:, **a}`.
+    declare_local(name)
+    pattern(:rest, [name])
+<% end -%>
+  end
+
+  # A pattern can assign only once to a variable, unless it starts with an underscore.
+  def capture(name)
+    declare_local(name)
+    return if name.start_with?("_")
+
+    variables = @pattern_variables.last
+    raise InvalidSyntax.new("`#{name}` is assigned twice in a pattern") if variables.key?(name)
+
+    variables[name] = true
+  end
+
+  # `left | right`
+  def alternative_pattern(left, right)
+    alternatives = [pattern_value(left), pattern_value(right)]
+    if (variable = captured_variable(alternatives))
+      name = variable.values.first
+      raise InvalidSyntax.new("`#{name}` is assigned in an alternative pattern", variable)
+    end
+<% unless runtime["alternatives_after_capture"] -%>
+    unless @pattern_variables.last.empty?
+      raise InvalidSyntax.new("an alternative pattern is not allowed after an assignment to a variable")
+    end
+<% end -%>
+    pattern(:or, alternatives)
+  end
+
+  # The first part of the patterns that assigns to a variable, except for variables
+  # that start with an underscore.
+  def captured_variable(value)
+    case value
+    when Array
+      value.each do |item|
+        variable = captured_variable(item)
+        return variable if variable
+      end
+      nil
+    when AST::Pair then captured_variable(value.value)
+    when AST::Pattern
+      case value.kind
+      when :variable, :rest
+        value unless value.values.first.nil? || value.values.first.start_with?("_")
+      when :array, :find, :hash, :as then captured_variable(value.values)
+      end
+    end
   end
 
   def pattern_array_parts(pre, rest = nil, post = nil)
@@ -810,12 +894,26 @@ class Builder
 
   def pattern_pair(key, value = :__arpaka_missing_pattern_value__)
     key_node = key.is_a?(Symbol) ? AST::Literal.new(key) : key
+    raise InvalidSyntax.new("a key of a pattern cannot be interpolated") if key_node.is_a?(AST::DynamicSymbol)
+
     value_node = if value == :__arpaka_missing_pattern_value__
+      unless key_node.value.match?(LOCAL_NAME)
+        raise InvalidSyntax.new("`#{key_node.value}` is not a valid name of a local variable")
+      end
       pattern_variable(key_node.value)
     else
       pattern_value(value)
     end
     AST::Pair.new(key_node, value_node)
+  end
+
+  def append_pattern_pairs(pairs, added)
+    added.each do |pair|
+      if pairs.any? { |other| other.key == pair.key }
+        raise InvalidSyntax.new("`#{pair.key.value}` is a repeated key of a pattern", pair.key)
+      end
+    end
+    (pairs + added).freeze
   end
 
   def hash_pattern_parts(pairs, rest = nil)
@@ -938,6 +1036,17 @@ class Builder
     name
   end
 
+  # The variable or constant on the left of an assignment.
+  def assignment_target(target)
+    constant = case target
+    when AST::Variable then target.kind == :constant
+    when AST::ConstantPath, AST::AbsoluteConstant then true
+    end
+    raise InvalidSyntax.new("dynamic constant assignment") if constant && @local_scopes.last.in_method
+
+    declare_local(target)
+  end
+
   # Called once for each name in a parameter list. Only names that start with an
   # underscore can be repeated.
   def declare_parameter(name)
@@ -958,13 +1067,19 @@ class Builder
     false
   end
 
-  def begin_scope
-    @local_scopes << LocalScope.new
+  def begin_scope(in_method: @local_scopes.last.in_method)
+    @local_scopes << LocalScope.new(in_method: in_method)
     nil
   end
 
+  # The body of `class << self` can assign to constants, even in a method.
+  def begin_singleton_class_scope
+    begin_scope(in_method: false)
+  end
+
   def begin_nested_scope
-    @local_scopes << LocalScope.new(parent: @local_scopes.last)
+    parent = @local_scopes.last
+    @local_scopes << LocalScope.new(parent: parent, in_method: parent.in_method)
     nil
   end
 
@@ -992,7 +1107,7 @@ class Builder
   # `value` is the name of the method, after its receiver if it has one.
   def begin_method_scope(value)
     reject_numbered_parameter(Array(value).last.to_sym)
-    begin_scope
+    begin_scope(in_method: true)
     value
   end
 
@@ -1051,6 +1166,13 @@ class Builder
 
   def field(receiver, operator, name)
     AST::Field.new(receiver, operator.to_sym, name.to_sym)
+  end
+
+  # `a.b` as one of several targets.
+  def multiple_assign_field(receiver, operator, name)
+    raise InvalidSyntax.new("`&.` is not allowed in a multiple assignment") if operator == :"&."
+
+    field(receiver, operator, name)
   end
 
   def alias_node(kind, new_name, old_name)

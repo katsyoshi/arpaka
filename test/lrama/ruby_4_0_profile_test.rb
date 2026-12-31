@@ -122,6 +122,23 @@ class Ruby40ProfileTest < Test::Unit::TestCase
     end
   end
 
+  test "Ruby 4.0 rejects invalid code that the grammar accepts" do
+    SyntaxCompatibility::INVALID_SOURCES.each do |source|
+      assert_raise(frontend::ParseError, source) { frontend.parse(source) }
+    end
+    SyntaxCompatibility::VALID_SOURCES.each do |source|
+      assert_nothing_raised(source) { frontend.parse(source) }
+    end
+  end
+
+  # Ruby 4.1 decides the opposite for each of these.
+  test "variables in patterns are checked as in Ruby 4.0" do
+    assert_nothing_raised { frontend.parse("1 => {a:, **a}") }
+    ["1 => [a, 1 | 2]", "1 => {a: b, c: 1 | 2}"].each do |source|
+      assert_raise(frontend::ParseError, source) { frontend.parse(source) }
+    end
+  end
+
   test "Ruby 4.0 source ranges agree with RubyVM" do
     LocationCompatibility::SOURCES.each do |source|
       assert_equal([], LocationCompatibility.mismatches(frontend, source), source)

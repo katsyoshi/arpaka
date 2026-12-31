@@ -93,6 +93,9 @@ module Arpaka
           # What the check for expressions without a value looks into, besides
           # conditions and the last statement.
           "valueless" => %w[rescue case statements].freeze,
+          # Ruby 4.0 rejects `in [a, 1 | 2]`. Other versions reject only
+          # variables within the alternatives.
+          "alternatives_after_capture" => false,
           "lexer" => {
             "source_text_tokens" => %w[tOP_ASGN tUMINUS tUPLUS].freeze,
             "leading_logical_operators" => true
