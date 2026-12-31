@@ -42,6 +42,11 @@ being inspected. The RubyVM Oracle JSONL should then be generated in the same
 job and with the same Ruby runtime used for the comparison. The Oracle is
 temporary job data; it should not be committed to this repository.
 
+The frontend is generated from the grammar that belongs to the Ruby of the job:
+`vendor/ruby-4.0` for Ruby 4.0, `vendor/ruby-4.1` for Ruby 4.1 and the development
+revision in `vendor/ruby` for head. Add a line to the matrix of the workflow for a
+new version.
+
 The inspection should record the external repository commits, Ruby runtime,
 Ractor count, GC setting and result summary. The comparison report should be
 uploaded as an Artifact. The much larger Oracle should normally remain in the
