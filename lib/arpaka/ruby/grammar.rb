@@ -16,6 +16,11 @@ module Arpaka::Ruby::Grammar
     grammar.prepare
     grammar.validate!
     grammar
+  rescue Racc::ParseError, RuntimeError => error
+    # Lrama raises plain RuntimeErrors for invalid grammars. Subclasses are bugs.
+    raise unless error.is_a?(Racc::ParseError) || error.instance_of?(RuntimeError)
+
+    raise ::Arpaka::Error, "Invalid grammar: #{error.message}"
   end
 
   def self.load_upstream(ruby_source)

@@ -27,6 +27,7 @@ versions is not currently promised.
 - `lib/lrama/ruby/backend.rb` and `action_code.rb`: internal files loaded in the generator's box.
 - `examples/calculator.y`: executable example grammar.
 - `lib/arpaka/`: public frontend entry points and compatibility CLI.
+- `lib/arpaka/plugins.rb`: internal frontend registry; loads a frontend in a new Ruby Box. `lib/arpaka/plugins/custom.rb` is the frontend for grammars with Ruby actions.
 - `lib/arpaka/ruby/`: Ruby frontend generator, CLI, source profiles, Action mappings and runtime templates.
 - `exe/arpaka`: installed generation command.
 - `tool/ruby/`: development entry point for frontend generation and checks.

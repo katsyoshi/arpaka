@@ -1,5 +1,14 @@
-## [2.2.1]
+## [2.3.0]
 
+- Added commands that name the frontend: `arpaka ruby generate FILE` for `parse.y`
+  and `arpaka custom generate FILE` for grammars with Ruby actions.
+- Added `arpaka generate --source-dir DIR`, which finds the frontend from the files
+  in the source tree.
+- `arpaka generate --ruby-source`, `arpaka generate --parse-y` and
+  `arpaka sample generate` still work and will be removed in Arpaka 3.0.
+- Errors in a grammar are now reported with their position instead of a backtrace.
+  `Lrama::Ruby.generate`, `Arpaka.generate` and the `compile` methods raise
+  `Lrama::Ruby::Error` or its subclass `Arpaka::Error` for them.
 - Fixed valid code that was rejected:
   - `[]` after a call, as in `f(x)[]`;
   - keywords and operators as symbols before a newline or a keyword, as in

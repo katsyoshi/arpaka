@@ -11,14 +11,7 @@ module Lrama
 
       def generate(source, filename:, class_name:, mode:, allow_error_rules: false)
         recognizer = mode == :recognizer
-        grammar = Lrama::Parser.new(source, filename).parse
-        unless grammar.no_stdlib
-          path = Lrama::Command::STDLIB_FILE_PATH
-          stdlib = Lrama::Parser.new(File.read(path), path).parse
-          grammar.prepend_parameterized_rules(stdlib.parameterized_rules)
-        end
-        grammar.prepare
-        grammar.validate!
+        grammar = parse(source, filename)
         validate_features!(grammar, allow_error_rules: allow_error_rules) unless recognizer
 
         states = Lrama::States.new(grammar, Lrama::Tracer.new($stderr))
@@ -38,6 +31,23 @@ module Lrama
       end
 
       private
+
+      def parse(source, filename)
+        grammar = Lrama::Parser.new(source, filename).parse
+        unless grammar.no_stdlib
+          path = Lrama::Command::STDLIB_FILE_PATH
+          stdlib = Lrama::Parser.new(File.read(path), path).parse
+          grammar.prepend_parameterized_rules(stdlib.parameterized_rules)
+        end
+        grammar.prepare
+        grammar.validate!
+        grammar
+      rescue Racc::ParseError, RuntimeError => error
+        # Lrama raises plain RuntimeErrors for invalid grammars. Subclasses are bugs.
+        raise unless error.is_a?(Racc::ParseError) || error.instance_of?(RuntimeError)
+
+        raise Error, "Invalid grammar: #{error.message}"
+      end
 
       def configuration(grammar)
         initial_action = grammar.initial_action&.token_code

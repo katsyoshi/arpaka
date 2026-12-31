@@ -1,0 +1,144 @@
+# frozen_string_literal: true
+
+require "test_helper"
+require "arpaka/cli"
+require "fileutils"
+require "stringio"
+require "tmpdir"
+
+class PluginsTest < Test::Unit::TestCase
+  RUBY_TREE = File.expand_path("../../vendor/ruby", __dir__)
+  CALCULATOR = File.expand_path("../../examples/calculator.y", __dir__)
+  WORD_LIST = Arpaka::Plugins::Frontend.new(
+    name: "words", path: File.expand_path("../fixtures/plugins/word_list.rb", __dir__),
+    constant: "WordList", class_name: "WORDS", source_files: %w[words LICENSE],
+    options: [Arpaka::Plugins::Option.new(name: :case_mode, flag: "--case MODE", description: "Letter case",
+      values: %w[keep upper])])
+
+  def setup
+    @directory = Dir.mktmpdir
+  end
+
+  def teardown
+    FileUtils.remove_entry(@directory)
+    Arpaka::Plugins.instance_variable_get(:@frontends).delete("words")
+  end
+
+  def path(name, content = nil)
+    File.join(@directory, name).tap { |file| File.write(file, content) if content }
+  end
+
+  def run_cli(*args)
+    out, err = StringIO.new, StringIO.new
+    [Arpaka::CLI.run(args, out: out, err: err), out.string, err.string]
+  end
+
+  def assert_cli_error(pattern, *args)
+    status, out, err = run_cli(*args)
+    assert_equal([1, ""], [status, out])
+    assert_match(pattern, err)
+    assert_not_include(err, "\tfrom ")
+  end
+
+  def generated(*args)
+    output = path("output.rb")
+    assert_equal([0, ""], run_cli(*args, "--force", "--output", output).values_at(0, 2))
+    File.read(output)
+  end
+
+  test "all ways to name a Ruby grammar generate the same frontend" do
+    expected = Arpaka.generate(ruby_source: RUBY_TREE)
+    assert_equal(expected, generated("ruby", "generate", "--source-dir", RUBY_TREE))
+    assert_equal(expected, generated("generate", "--source-dir", RUBY_TREE))
+    assert_equal(expected, generated("generate", "--source-dir=#{RUBY_TREE}"))
+    assert_equal(expected, generated("generate", "--ruby-source", RUBY_TREE))
+
+    grammar = File.join(RUBY_TREE, "parse.y")
+    expected = Arpaka.generate(parse_y: grammar, class_name: "A::B", ast_type: :structured)
+    options = %w[--class-name A::B --ast-type structured]
+    assert_equal(expected, generated("ruby", "generate", grammar, *options))
+    assert_equal(expected, generated("generate", "--parse-y", grammar, *options))
+  end
+
+  test "the custom frontend generates a parser from Ruby actions" do
+    source = generated("custom", "generate", CALCULATOR)
+    assert_equal(Lrama::Ruby.generate(File.read(CALCULATOR), filename: CALCULATOR, class_name: "Parser"), source)
+    assert_include(generated("custom", "generate", CALCULATOR, "-c", "Calculator"), "class Calculator")
+    assert_include(generated("sample", "generate", "-y", CALCULATOR), "class SampleParser")
+  end
+
+  test "input errors name what is expected" do
+    grammar = File.join(RUBY_TREE, "parse.y")
+    output = ["-o", path("output.rb")]
+    assert_cli_error(/expected generate or a frontend \(ruby, custom\)/)
+    assert_cli_error(/perl: expected generate or a frontend \(ruby, custom\)/, "perl", "generate", grammar, *output)
+    assert_cli_error(/expected generate/, "ruby")
+    assert_cli_error(/arpaka ruby\|custom generate FILE/, "generate", grammar, *output)
+    assert_cli_error(/exactly one of FILE or --source-dir/, "ruby", "generate", *output)
+    assert_cli_error(/exactly one of FILE or --source-dir/, "ruby", "generate", grammar, "--source-dir", RUBY_TREE, *output)
+    assert_cli_error(/exactly one of --ruby-source or --parse-y/, "generate", *output)
+    assert_cli_error(/missing argument: --source-dir/, "generate", "--source-dir")
+    assert_cli_error(/missing argument: FILE/, "custom", "generate", *output)
+    assert_cli_error(/invalid option: --source-dir/, "custom", "generate", "--source-dir", RUBY_TREE, *output)
+    assert_cli_error(/invalid argument: other.y/, "custom", "generate", CALCULATOR, "other.y", *output)
+    assert_cli_error(/missing argument: --output/, "custom", "generate", CALCULATOR)
+    assert_cli_error(/No such file/, "custom", "generate", path("none.y"), *output)
+    assert_path_not_exist(path("output.rb"))
+  end
+
+  test "errors in a grammar are reported with their position" do
+    output = ["-o", path("output.rb")]
+    {
+      "%token A\n%%\nprogram: A undefined_thing { $$ = 1 };\n" => /bad\.y:3:11: symbol undefined_thing/,
+      "%%\nprogram: \"unterminated\n" => /bad\.y:2:9: Unexpected token/,
+      "%%\n: program;\n" => /bad\.y:2:0: parse error/
+    }.each do |grammar, message|
+      %w[ruby custom].each do |frontend|
+        assert_cli_error(message, frontend, "generate", path("bad.y", grammar), *output)
+      end
+    end
+    assert_cli_error(/Unresolved conflicts: 1 shift\/reduce/, "custom", "generate",
+      path("bad.y", "%token N\n%%\ne: e '+' e | N;\n"), *output)
+  end
+
+  test "help shows the options of the frontend" do
+    status, out, = run_cli("--help")
+    assert_equal(0, status)
+    assert_include(out, "Frontends: ruby, custom")
+    [%w[ruby generate --help], %w[ruby --help]].each do |args|
+      assert_include(run_cli(*args)[1], "--ast-type")
+    end
+    assert_not_include(run_cli("custom", "generate", "--help")[1], "--ast-type")
+  end
+
+  test "a frontend outside Arpaka is isolated and found by its source tree" do
+    Arpaka::Plugins.register(WORD_LIST)
+    path("words", "a\nb\n")
+    assert_cli_error(/No frontend for the source tree .* ruby \(parse\.y, COPYING, BSDL\); words \(words, LICENSE\)/,
+      "generate", "--source-dir", @directory, "-o", path("output.rb"))
+    path("LICENSE", "")
+    assert_equal("WORDS = [\"A\", \"B\"]\n", generated("generate", "--source-dir", @directory, "--case", "upper"))
+    assert_equal("X = [\"a\", \"b\"]\n", generated("words", "generate", path("words"), "-c", "X"))
+    assert_cli_error(/invalid argument: --case other/, "words", "generate", path("words"), "--case", "other")
+    assert_false(Object.const_defined?(:WordList))
+    assert_false("".respond_to?(:patched_by_word_list))
+
+    FileUtils.cp(%w[parse.y COPYING BSDL].map { |file| File.join(RUBY_TREE, file) }, @directory)
+    assert_cli_error(/Several frontends for the source tree .*: ruby, words/,
+      "generate", "--source-dir", @directory, "-o", path("other.rb"))
+  end
+
+  test "failures of a frontend are errors of Arpaka and its bugs are not hidden" do
+    Arpaka::Plugins.register(WORD_LIST)
+    error = assert_raise(Arpaka::Error) { Arpaka::Plugins.generate("words", file: path("words", ""), class_name: "X") }
+    assert_equal("No words", error.message)
+    error = assert_raise(ArgumentError) { Arpaka::Plugins.generate("words", file: path("words", "bug"), class_name: "X") }
+    assert_equal("a bug", error.message)
+  end
+
+  test "frontend names are unique and differ from commands" do
+    assert_raise(Arpaka::Error) { Arpaka::Plugins.register(WORD_LIST.with(name: "ruby")) }
+    assert_raise(Arpaka::Error) { Arpaka::Plugins.register(WORD_LIST.with(name: "check")) }
+    assert_equal(%w[ruby custom], Arpaka::Plugins.names)
+  end
+end

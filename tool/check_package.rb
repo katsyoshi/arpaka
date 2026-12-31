@@ -50,6 +50,8 @@ Dir.mktmpdir("arpaka-package-") do |directory|
     abort "Development files packaged: #{forbidden.inspect}" unless forbidden.empty?
     abort "Ruby grammar packaged" if files.any? { |file| file.end_with?("/parse.y", "/rules.json") }
     %w[exe/arpaka lib/arpaka/ruby/COPYING lib/arpaka/ruby/BSDL
+       lib/arpaka/cli.rb lib/arpaka/plugins.rb lib/arpaka/plugins/custom.rb
+       lib/arpaka/ruby/plugin.rb lib/arpaka/ruby/cli.rb
        lib/arpaka/ruby/actions.rb lib/arpaka/ruby/upstream_rules.json
        lib/arpaka/ruby/source.json lib/arpaka/ruby/profile.rb
        lib/arpaka/ruby/profiles/ruby_3_3.rb
