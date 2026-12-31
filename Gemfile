@@ -6,6 +6,7 @@ source "https://rubygems.org"
 gemspec
 
 gem "irb"
+gem "pbt", ">= 1.1.0"
 gem "rake", "~> 13.0"
 
 gem "test-unit", "~> 3.0"

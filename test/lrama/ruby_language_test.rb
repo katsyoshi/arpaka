@@ -2099,6 +2099,44 @@ class ArpakaTest < Test::Unit::TestCase
     assert_equal("a\r\n", literal_value("<<TXT\r\na\\r\r\nTXT\r\n"))
   end
 
+  test "Unicode escapes with braces can be empty but have no newline" do
+    ["\"\\u{}\"", "\"a\\u{ }b\"", "\"\\u{ 41  42\t43 }\"", "?\\u{}", "<<~TXT\n  \\u{}\nTXT\n"].each { |source| assert_literal(source) }
+    ["\"\\u{41\n42}\"", "\"\\u{\n}\"", "\"\\u{\r\n41}\"", "\"\\u{41\"", "\"\\u{,}\""].each { |source| assert_lexer_error(source) }
+  end
+
+  test "control and meta escapes are not repeated" do
+    ["\\C-\\C-a", "\\c\\ca", "\\C-\\ca", "\\M-\\M-a", "\\M-\\C-\\M-a", "\\C-\\M-\\ca", "\\C-\\u0041", "\\M-\\u{41}", "\\C-\x01", "\\M-\x7F",
+      "\\C-\u3042", "\\M-\\\u3042"].each { |escape| assert_lexer_error("\"#{escape}\"") }
+    ["\\C-?", "\\C-\\?", "\\c\\?", "\\M-?", "\\M-\\C-?", "\\C-\\M-?", "\\C-\\M-a", "\\C-\\\n", "\\M-\\\r\n", "\\C-\n", "\\C- ", "\\M-\t",
+      "\\C-\\x41", "\\M-\\101", "\\C-\\\\"].each { |escape| assert_literal("\"#{escape}\"") }
+    assert_equal("\x1F", literal_value("\"\\C-\\?\""))
+  end
+
+  test "all white space can be before the end of an indented heredoc" do
+    ["\r", "\v", "\f", " \r\t"].each do |space|
+      ["<<-", "<<~"].each { |operator| assert_literal("#{operator}TXT\na\n#{space}TXT\n") }
+      assert_lexer_error("<<TXT\na\n#{space}TXT\n")
+    end
+    ["<<-\" A\"\na\n  A\n", "<<-TXT\na\nTXT\r\n"].each { |source| assert_literal(source) }
+    assert_lexer_error("<<TXT\na\nTXT\r")
+  end
+
+  test "only local variables can be parameters" do
+    ["A", "@a", "@@a", "$a"].product(["def f(%s); end", "def f %s; end", "def f(%s = 1); end", "def f((%s, b)); end",
+      "def f((*%s)); end", "proc { |%s| }", "proc { |a; %s| }", "proc { |(a, (%s, b))| }", "->(%s) { }", "-> %s { }", "->(a; %s) { }"]).each do |name, code|
+      assert_name_error(/\A`#{Regexp.escape(name)}` cannot be a parameter name\z/, format(code, name))
+    end
+    ["def f(A:); end", "def f(A: 1); end", "def f(a?: 1); end", "proc { |a!:| }"].each do |source|
+      assert_name_error(/ cannot be a parameter name\z/, source)
+    end
+    ["def f(if:); end", "def f(_a: 1); end", "for A in b; end", "for @a, $b in c; end"].each { |source| assert_valid(source) }
+  end
+
+  def assert_lexer_error(source)
+    assert_raise(SyntaxError, source.dump) { RubyVMReference.parse(source) }
+    assert_raise(GeneratedRubyFrontend::LexerError, source.dump) { GeneratedRubyFrontend.parse(source) }
+  end
+
   FORWARDED = ["f(...)", "f(1, ...)", "super(...)", "x&.f(...)", "f(*)", "f(1, *)", "[*]", "a[*]", "yield(*)", "f(**)",
     "{**}", "f(k: 1, **)", "f(&)", "x.f(&)", "f(*, **, &)", "\"\#{f(*)}\"", "f(...) { }", "f(&) { }"].freeze
   FORWARDING_PARAMETERS = ["", "*", "**", "&", "...", "*a", "**kw", "&b", "*, **, &", "a, b = 1, ..."].freeze

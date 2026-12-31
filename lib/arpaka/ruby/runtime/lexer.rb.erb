@@ -1291,8 +1291,8 @@ class Lexer
     codepoints = []
     if byte == 123
       advance
-      loop do
-        advance while whitespace_byte?(byte)
+      skip_unicode_escape_spaces
+      until byte == 125
         digits = +""
         while hex_digit?(byte)
           digits << byte.chr
@@ -1300,9 +1300,7 @@ class Lexer
         end
         fail!("invalid Unicode escape", start) if digits.empty? || digits.length > 6
         codepoints << unicode_codepoint(digits.to_i(16), start)
-        advance while whitespace_byte?(byte)
-        break if byte == 125
-        fail!("invalid Unicode escape", start) unless byte
+        skip_unicode_escape_spaces
       end
       advance
     else
@@ -1316,31 +1314,66 @@ class Lexer
     codepoints.join
   end
 
+  # A newline does not separate the codepoints.
+  def skip_unicode_escape_spaces
+    advance while byte != 10 && whitespace_byte?(byte)
+  end
+
   def unicode_codepoint(value, start)
     fail!("invalid Unicode codepoint", start) if value > 0x10ffff || value.between?(0xd800, 0xdfff)
     value.chr(Encoding::UTF_8)
   end
 
-  def control_escape(start, dash: false)
+  # `modifiers` are the ones around this escape. Neither can be repeated.
+  def control_escape(start, dash: false, modifiers: [])
     if dash
       fail!("invalid control escape", start) unless byte == 45
       advance
     end
-    value = escaped_byte(start, "invalid control escape")
-    raw_byte(value == 63 ? 127 : value & 0x9f)
+    fail!("invalid control escape", start) if modifiers.include?(:control)
+    if byte == 63
+      advance
+      return raw_byte(127)
+    end
+    raw_byte(modified_byte(start, "invalid control escape", modifiers + [:control]) & 0x9f)
   end
 
-  def meta_escape(start)
-    fail!("invalid meta escape", start) unless byte == 45
+  def meta_escape(start, modifiers: [])
+    fail!("invalid meta escape", start) unless byte == 45 && !modifiers.include?(:meta)
     advance
-    raw_byte(escaped_byte(start, "invalid meta escape") | 0x80)
+    raw_byte(modified_byte(start, "invalid meta escape", modifiers + [:meta]) | 0x80)
   end
 
   # The byte after `\C-` or `\M-`, which can be another escape.
-  def escaped_byte(start, message)
-    character = byte == 92 ? escape_sequence(start) : source_character
+  def modified_byte(start, message, modifiers)
+    fail!(message, start) if eof?
+    return single_byte(modified_escape(start, message, modifiers), message, start) if byte == 92
+
+    value = single_byte(source_character, message, start)
+    fail!(message, start) if (value < 32 || value == 127) && !whitespace_byte?(value)
+    value
+  end
+
+  def single_byte(character, message, start)
     fail!(message, start) unless character.bytesize == 1
     character.getbyte(0)
+  end
+
+  def modified_escape(start, message, modifiers)
+    case byte(1)
+    when 67, 99
+      dash = byte(1) == 67
+      advance(2)
+      control_escape(start, dash: dash, modifiers: modifiers)
+    when 77
+      advance(2)
+      meta_escape(start, modifiers: modifiers)
+    when 85, 117 then fail!(message, start)
+    when 10, 13
+      advance
+      source_character
+    else escape_sequence(start)
+    end
   end
 
   def raw_byte(value)
@@ -1851,11 +1884,13 @@ class Lexer
   end
 
   def skip_heredoc_terminator(delimiter, indent)
-    line_start = @index
-    line_end = @source.byteindex("\n", @index) || @source.bytesize
-    line = @source.byteslice(line_start, line_end - line_start).delete_suffix("\r")
-    line = line.sub(/\A[ \t]*/, "") if indent
-    return false unless line == delimiter
+    line_end = @source.byteindex("\n", @index)
+    line = @source.byteslice(@index, (line_end || @source.bytesize) - @index)
+    line = line.delete_suffix("\r") if line_end
+    return false unless line.end_with?(delimiter)
+
+    length = line.bytesize - delimiter.bytesize
+    return false unless length.zero? || indent && line.byteslice(0, length).each_byte.all? { |value| whitespace_byte?(value) }
 
     skip_to_line_end
     advance unless eof?
