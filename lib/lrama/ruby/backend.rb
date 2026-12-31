@@ -15,34 +15,42 @@ module Lrama
         grammar = parse(source, filename)
         validate_features!(grammar, allow_error_rules: allow_error_rules) unless recognizer
 
-        states = Lrama::States.new(grammar, Lrama::Tracer.new($stderr))
-        states.compute
-        states.compute_ielr if grammar.ielr_defined?
+        states = compute_states(grammar)
         conflicts = Conflicts.message(states, filename, grammar.expect || 0)
         raise Error, conflicts if conflicts
 
+        emit(grammar, states, filename: filename, class_name: class_name, recognizer: recognizer)
+      end
+
+      # Returns the grammar and its states if a parser can be generated, whether or not
+      # there are shift/reduce or reduce/reduce conflicts.
+      def check(source, filename:)
+        grammar = parse(source, filename)
+        validate_features!(grammar, allow_error_rules: false)
+        states = compute_states(grammar)
+        emit(grammar, states, filename: filename, class_name: "Parser", recognizer: false)
+        [grammar, states]
+      end
+
+      private
+
+      def compute_states(grammar)
+        states = Lrama::States.new(grammar, Lrama::Tracer.new($stderr))
+        states.compute
+        states.compute_ielr if grammar.ielr_defined?
+        states
+      end
+
+      def emit(grammar, states, filename:, class_name:, recognizer:)
         context = Lrama::Context.new(states)
-        tokens = token_names(grammar)
         rules = recognizer ? [] : grammar.rules.select(&:token_code)
         translated = rules.map { |rule| [rule, translate_action(rule)] }
         actions = translated.map { |rule, code| "    when #{rule.id + 1}\n#{code}\n" }.join
-        source = ParserEmitter.new.emit(class_name: class_name, context: context, tokens: tokens,
+        source = ParserEmitter.new.emit(class_name: class_name, context: context, tokens: token_names(grammar),
           actions: actions, recognizer: recognizer, configuration: recognizer ? {} : configuration(grammar))
         validate_syntax!(source, translated, filename)
         source
       end
-
-      # Returns the grammar if everything in it can be generated, whether or not it
-      # has shift/reduce or reduce/reduce conflicts.
-      def load(source, filename:)
-        grammar = parse(source, filename)
-        validate_features!(grammar, allow_error_rules: false)
-        configuration(grammar)
-        grammar.rules.each { |rule| translate_action(rule) if rule.token_code }
-        grammar
-      end
-
-      private
 
       def parse(source, filename)
         grammar = Lrama::Parser.new(source, filename).parse

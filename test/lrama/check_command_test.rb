@@ -116,7 +116,10 @@ class CheckCommandTest < Test::Unit::TestCase
       "%%\ns: missing;\n" => /symbol missing/, "%%\n: s;\n" => /parse error/,
       "%union { int i; }\n%token N\n%%\ns: N;\n" => /Not supported by the Ruby backend yet: %union/,
       "%token N\n%%\ns: N { $$ = $:$ };\n" => /\$:\$ is not supported/,
-      "%token N\n%%\ns: N { $$ = ) };\n" => /Mismatched closing/
+      "%token N\n%%\ns: N { $$ = ) };\n" => /Mismatched closing/,
+      "%token N\n%%\ns: N { $$ = 1 + };\n" => /Invalid Ruby in the action at .*bad\.y:3 for the rule `s -> N`/,
+      "%token N\n%code ruby { def x(a b) end }\n%%\ns: N;\n" => /Invalid generated Ruby for .*bad\.y/,
+      "%token N\n%%\ne: e '+' e | N { 1 + };\n" => /Invalid Ruby in the action/
     }.each do |grammar, message|
       status, out, err = run_cli("custom", "check", path("bad.y", grammar), "--style")
       assert_equal([1, ""], [status, out], grammar)

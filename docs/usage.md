@@ -268,7 +268,8 @@ RUBY_BOX=1 bundle exec arpaka check --source-dir /path/to/ruby
 
 Without an option, all checks of the frontend run. The exit status is 1 if there is
 an error and 0 if there are only warnings. A grammar that cannot be read, for example
-because of a syntax error or an undefined symbol, always fails.
+because of a syntax error or an undefined symbol, always fails. So does invalid Ruby
+in a grammar for the `custom` frontend.
 
 `--missing-actions` does not report the few rules that Arpaka is known not to support.
 The `parse.y` of the Ruby releases has `--style` warnings too.
