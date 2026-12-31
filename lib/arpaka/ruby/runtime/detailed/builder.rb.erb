@@ -478,6 +478,8 @@ class Builder
   end
 
   def parameter(kind, name, value = nil)
+    # A label can also be the name of a constant or end with `?` or `!`.
+    reject_parameter_name(name) if kind == :keyword_required && name.match?(/\A[[:upper:]]|[?!]\z/)
     # The name of a parameter with a default value was declared before the value.
     declare_parameter(name) unless [:optional, :keyword_optional].include?(kind)
     @local_scopes.last.parameters[kind] = name
@@ -936,6 +938,11 @@ class Builder
     reject_numbered_parameter(name, node)
     @local_scopes.last.names[name] = true if name.is_a?(Symbol)
     name
+  end
+
+  # `def m(A)`, `def m(@a)`. Other variables than local ones cannot be parameters.
+  def reject_parameter_name(name)
+    raise InvalidSyntax.new("`#{name}` cannot be a parameter name")
   end
 
   # Called once for each name in a parameter list. Only names that start with an

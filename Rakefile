@@ -20,6 +20,13 @@ namespace :test do
     t.test_files = ["test/benchmark_compatibility_test.rb"]
   end
 
+  desc "Run only the property-based tests (optional PBT_SEED and PBT_CASES)"
+  Rake::TestTask.new(:property) do |t|
+    t.libs << "test"
+    t.libs << "lib"
+    t.test_files = FileList["test/property/**/*_test.rb"]
+  end
+
   desc "Download the pinned Ruby 3.x grammars and TRICK programs used by tests"
   task :sources do
     ExternalSources.fetch
