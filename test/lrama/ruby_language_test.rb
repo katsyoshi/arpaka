@@ -2284,6 +2284,17 @@ class ArpakaTest < Test::Unit::TestCase
     }.each { |source, message| assert_name_error(/\A#{Regexp.escape(message)}\z/, source) }
   end
 
+  test "keys of patterns are checked in the encoding of the source" do
+    keys = %w[é É あ Ａ × ١ ǅ].map { |name| "{\"#{name}\":}" }
+    labels = ["{あ:}", "{É:}", "{Ａ:}", "{\"あ\":, あ: 1}", "[é, é]"]
+    sources = %w[utf-8 binary].product(keys + labels).map { |encoding, pattern| "# encoding: #{encoding}\n1 => #{pattern}" }
+    valid, invalid = sources.partition { |source| valid_ruby?(source) }
+    assert_operator(valid.length, :>, 5)
+    assert_operator(invalid.length, :>, 5)
+    assert_empty(valid.reject { |source| accepted?(source) })
+    assert_empty(invalid.select { |source| accepted?(source) })
+  end
+
   # Ruby 4.1 decides the opposite for both.
   test "variables in patterns are checked as in Ruby 4.0" do
     error = assert_raise(GeneratedRubyFrontend::ParseError) { GeneratedRubyFrontend.parse("case 1; in [a, 1 | 2]; end") }
