@@ -28,6 +28,7 @@
   - `def nil.a`, `"a"::B`, `:$1` and `{a!: 1}`;
   - the literals `0d10`, `0b1r`, `42ri`, `<<""` and `%\a\`;
   - `+1` in patterns;
+  - the empty escape `"\u{}"`;
   - heredocs in sources whose encoding is not UTF-8 or US-ASCII.
 - Fixed wrong ASTs:
   - `+2.abs` calls `abs` on `+2`, as `-2.abs` does on `-2`;
@@ -38,6 +39,10 @@
   - `%r+\++` keeps the backslash of an escaped delimiter with a meaning in regexps;
   - `<<~` treats tabs as eight columns, empties lines of only blanks, and does not
     count or change lines inside `#{...}`;
+  - `"\C-\?"` is `"\x1F"`, not `"\x7F"`, and a backslash and a newline after `\C-` or
+    `\M-` are a newline;
+  - a heredoc with `<<-` or `<<~` also ends at a line with other white space than
+    blanks and tabs before the identifier;
   - CRLF of the source is a newline in strings, symbols, regexps and heredocs;
   - the value of `3i` is `Complex(0, 3)`, not `Complex(0, 3.0)`;
   - `/a/se` uses the last encoding option;
@@ -53,6 +58,10 @@
   - floats with a leading zero, such as `00.1` and `08.0`;
   - `it` and `_1` in the default values of a parameter list, as in `->(x = it) { x }`;
   - assignments to `_1` to `_9` and parameters with these names;
+  - constants and instance, class and global variables as parameter names, as in
+    `def f(A)` and `proc { |@a| }`, and labels such as `A:` and `a?:`;
+  - repeated `\C-` or `\M-` as in `"\C-\C-a"`, control characters after them, and a
+    newline in `\u{...}`;
   - repeated parameter names, as in `def f(x, x)`, unless they start with `_`;
   - methods named `_1` to `_9`;
   - `...`, `*`, `**` and `&` as arguments without such a parameter of the method, and
