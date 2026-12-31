@@ -14,7 +14,8 @@ class Builder
     def anonymous?(kind) = parameters.key?(kind) && parameters[kind].nil?
   end
   NUMBERED_PARAMETERS = (1..9).map { |number| :"_#{number}" }.freeze
-  private_constant :BlockBody, :LocalScope, :NUMBERED_PARAMETERS
+  LOGICAL_OPERATORS = %i[and or && ||].freeze
+  private_constant :BlockBody, :LocalScope, :NUMBERED_PARAMETERS, :LOGICAL_OPERATORS
 
   # Code that the grammar accepts but Ruby rejects, such as `->() { it }`. The node
   # is nil if the error is in the last symbol of the rule that is being reduced.
@@ -37,6 +38,7 @@ class Builder
     @locations = locations
     @modifier_nodes = {}.compare_by_identity
     @begin_bodies = {}.compare_by_identity
+    @pattern_matches = {}.compare_by_identity
     @keyword_arguments = []
     @local_scopes = [LocalScope.new]
   end
@@ -77,7 +79,79 @@ class Builder
     value.to_sym
   end
 
+  # The node, or an error if it never has a value, as in `z = return`. Port of
+  # `value_expr` in parse.y.
+  def value(node)
+    if (control = valueless(node))
+      raise InvalidSyntax.new("void value expression", control.is_a?(Array) ? nil : control)
+    end
+    node
+  end
+
+  # The first node that leaves the expression on every path, or nil.
+  def valueless(node)
+    case node
+    when AST::Control then node
+    when Array then valueless_statements(node)
+    when AST::Sequence then valueless_statements(node.statements)
+    when AST::If then valueless_branches([node.then_body, node.else_body])
+    when AST::Ternary then valueless_branches([node.then_value, node.else_value])
+<% if runtime.fetch("valueless", []).include?("rescue") -%>
+    when AST::FullRescue
+      valueless_rescue(node) || (node.ensure_body && valueless(node.ensure_body))
+    when AST::Rescue then valueless_branches([node.expression, node.fallback])
+<% end -%>
+    when AST::Case
+      # `value => pattern` has no value.
+      if @pattern_matches.key?(node)
+        node
+<% if runtime.fetch("valueless", []).include?("case") -%>
+      else
+        valueless_branches([*node.whens.map(&:body), node.else_body])
+<% end -%>
+      end
+    end
+  end
+
+  def valueless_statements(statements)
+<% if runtime.fetch("valueless", []).include?("statements") -%>
+    statements.each do |statement|
+      control = valueless(statement)
+      return control if control
+    end
+    nil
+<% else -%>
+    valueless(statements.last)
+<% end -%>
+  end
+
+  # A missing or empty branch has the value nil.
+  def valueless_branches(branches)
+    controls = branches.map { |branch| valueless(branch) || (return nil) }
+    controls.first
+  end
+<% if runtime.fetch("valueless", []).include?("rescue") -%>
+
+  def valueless_rescue(node)
+    return valueless(node.body) if node.clauses.empty?
+
+    handlers = node.clauses.map(&:body)
+    return valueless_branches([node.body, *handlers]) unless node.else_body
+
+<% if runtime.fetch("valueless", []).include?("case") -%>
+    # With an `else`, the value of the body is not used.
+    valueless_branches([*handlers, node.else_body])
+<% else -%>
+    # Ruby before 4.1 ignores the handlers if there is an `else`.
+    valueless_branches([node.body, node.else_body])
+<% end -%>
+  end
+<% end -%>
+
   def binary(operator, left, right)
+    value(left)
+    # `a or return` is valid.
+    value(right) unless LOGICAL_OPERATORS.include?(operator)
     declare_named_captures(left) if operator == :=~ && left.is_a?(AST::RegexpLiteral)
     AST::Binary.new(operator, left, right)
   end
@@ -97,11 +171,26 @@ class Builder
   end
 
   def range(operator, begin_value, end_value)
+    value(begin_value)
+    value(end_value)
     AST::RangeLiteral.new(operator, begin_value, end_value)
   end
 
   def ternary(condition, then_value, else_value)
-    AST::Ternary.new(condition, then_value, else_value)
+    AST::Ternary.new(value(condition), then_value, else_value)
+  end
+
+  # `yield` passes no block.
+  def yield_call(arguments)
+    reject_block_argument(arguments)
+    call(:yield, arguments)
+  end
+
+  def reject_block_argument(arguments)
+    pass = Array(arguments).last
+    return unless pass.is_a?(AST::BlockPass)
+
+    raise InvalidSyntax.new("a block argument is not allowed here", pass)
   end
 
   def call(name, arguments)
@@ -326,7 +415,6 @@ class Builder
 
   # Reads of `it` and `_1` to `_9` that belong to the block or lambda itself.
   def implicit_parameter_reads(value)
-    implicit_it = <%= runtime.fetch("implicit_it", true) %>
     reads = []
     visit = lambda do |current|
       case current
@@ -337,7 +425,7 @@ class Builder
 
         type = current.class.name.split("::").last
         if type == "BareCall"
-          reads << current if implicit_it && current.name == :it || NUMBERED_PARAMETERS.include?(current.name)
+          reads << current if implicit_parameter?(current.name)
         elsif type == "BlockCall"
           visit.call(current.call)
         elsif !["Def", "SingletonMethodDef", "Lambda", "ClassDef", "ModuleDef", "SingletonClassDef"].include?(type)
@@ -575,6 +663,7 @@ class Builder
 
   def control(kind, arguments = nil)
     arguments = arguments.nil? ? [] : arguments.is_a?(Array) ? arguments : [arguments]
+    reject_block_argument(arguments)
 <% if runtime["separate_keyword_arguments"] -%>
     # `return :a => 1` calls nothing. Its pairs are a hash.
     arguments = arguments.map { |argument| argument.is_a?(AST::KeywordArguments) ? hash(argument.pairs) : argument }
@@ -657,8 +746,16 @@ class Builder
 
   # `value in pattern` evaluates to a boolean, unlike `value => pattern`.
   # Match RubyVM by giving it explicit true and false branches.
-  def pattern_test(value, pattern)
-    case_node(value, [when_node([pattern_value(pattern)], [literal(true)].freeze)], [literal(false)].freeze)
+  # `value => pattern`
+  def pattern_match(expression, pattern)
+    node = case_node(value(expression), [when_node([pattern_value(pattern)], [])], nil)
+    @pattern_matches[node] = true
+    node
+  end
+
+  # `value in pattern`
+  def pattern_test(expression, pattern)
+    case_node(value(expression), [when_node([pattern_value(pattern)], [literal(true)].freeze)], [literal(false)].freeze)
   end
 
   def pattern_value(value)
@@ -667,6 +764,20 @@ class Builder
 
   def anonymous_pattern_rest
     pattern(:rest, [nil])
+  end
+
+  # `^name`
+  def pinned_local(name)
+    variable = read_local(name)
+    if variable.is_a?(AST::BareCall) && !(@local_scopes.last.parent && implicit_parameter?(name))
+      raise InvalidSyntax.new("`#{name}` is not a local variable")
+    end
+    pattern(:pin, [variable])
+  end
+
+  # The names of the parameters of a block without a parameter list.
+  def implicit_parameter?(name)
+    <%= 'name == :it || ' if runtime.fetch("implicit_it", true) %>NUMBERED_PARAMETERS.include?(name)
   end
 
   def pattern_variable(name)
@@ -751,7 +862,7 @@ class Builder
 <% end -%>
 
   def unary(operator, operand)
-    AST::Unary.new(operator, operand)
+    AST::Unary.new(operator, value(operand))
   end
 
   # The sign of a numeric literal is nil for a minus.

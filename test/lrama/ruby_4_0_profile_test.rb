@@ -111,6 +111,17 @@ class Ruby40ProfileTest < Test::Unit::TestCase
     end
   end
 
+  # Ruby 4.1 decides the opposite for each of these.
+  test "expressions without a value are found as in Ruby 4.0" do
+    ["(return; 1)", "(case a; when 1; return; else; return; end)", "(case a; in 1; return; else; return; end)",
+      "begin; 1; rescue; return; else; return; end"].each do |value|
+      assert_nothing_raised(value) { frontend.parse("def m; z = #{value}; end") }
+    end
+    assert_raise(frontend::ParseError) do
+      frontend.parse("def m; z = begin; return; rescue; 1; else; return; end; end")
+    end
+  end
+
   test "Ruby 4.0 source ranges agree with RubyVM" do
     LocationCompatibility::SOURCES.each do |source|
       assert_equal([], LocationCompatibility.mismatches(frontend, source), source)

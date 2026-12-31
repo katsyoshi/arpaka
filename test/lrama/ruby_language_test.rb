@@ -2117,6 +2117,63 @@ class ArpakaTest < Test::Unit::TestCase
     assert_empty(invalid.select { |source| accepted?(source) })
   end
 
+  VALUELESS = ["return", "return 1", "return *a", "(1; return)", "(a; b)", "()", "(return if a)",
+    "(if a; return; else; return; end)", "(if a; return; else; 1; end)", "(unless a; return; else; return; end)",
+    "(a ? return : return)", "(a and return)", "(return rescue 1)", "(return rescue return)", "(1 => c)", "(1 in c)",
+    "begin; return; end", "begin; return; ensure; 1; end", "begin; 1; ensure; return; end",
+    "begin; return; rescue; return; end", "begin; return; rescue; 1; end", "(case a; when 1; return; end)",
+    "(case a; in 1; return; else; 1; end)"].freeze
+  VALUE_USES = ["%s", "z = %s", "z += %s", "z, y = %s", "z = *%s", "f(%s)", "f %s", "f(*%s)", "f(a: %s)",
+    "[%s]", "%s + 1", "1 + %s", "-%s", "!%s", "not %s", "%s.foo", "%s[0]", "%s && 1", "1 && %s", "1 or %s", "%s or 1",
+    "1 if %s", "while %s; end", "case %s; when 1; end", "%s ? 1 : 2", "1 ? %s : 2", "return %s", "yield(%s)", "%s..1",
+    "(1..%s)", "%s in c", "%s => c", "1 in ^(%s)", "for i in %s; end", "class << %s; end", "z = %s rescue 1",
+    "z = 1 rescue %s", "x { %s }", "\"\#{%s}\"", "def g(a = %s); end"].freeze
+
+  test "expressions without a value are rejected where Ruby needs one" do
+    sources = VALUE_USES.product(VALUELESS).map { |use, value| "def m; #{format(use, value)}; end" }
+    valid, invalid = sources.partition { |source| valid_ruby?(source) }
+    assert_operator(valid.length, :>, 100)
+    assert_operator(invalid.length, :>, 100)
+    assert_empty(valid.reject { |source| accepted?(source) })
+    assert_empty(invalid.select { |source| accepted?(source) })
+    assert_name_error(/\Avoid value expression\z/, "def m(*); z = return *; end")
+  end
+
+  # Ruby 4.0 accepts the first four and rejects the last.
+  test "expressions without a value are found as in Ruby 4.1" do
+    ["(return; 1)", "(case a; when 1; return; else; return; end)", "(case a; in 1; return; else; return; end)",
+      "begin; 1; rescue; return; else; return; end"].each do |value|
+      error = assert_raise(GeneratedRubyFrontend::ParseError, value) { GeneratedRubyFrontend.parse("def m; z = #{value}; end") }
+      assert_equal("void value expression", error.message)
+    end
+    assert_nothing_raised { GeneratedRubyFrontend.parse("def m; z = begin; return; rescue; 1; else; return; end; end") }
+  end
+
+  test "yield, return, break and next take no block argument" do
+    ["yield(&b)", "yield &b", "yield(1, &b)", "yield(*a, k: 1, &b)", "return &b", "return 1, &b"].each do |call|
+      assert_name_error(/\Aa block argument is not allowed here\z/, "def m; #{call}; end")
+    end
+    ["break &b", "next &b"].each do |call|
+      assert_name_error(/\Aa block argument is not allowed here\z/, "while a; #{call}; end")
+    end
+    ["yield(1)", "yield(f(&b))", "yield f(&b)", "yield f &b", "return f(&b)", "yield [f(&b)]"].each do |call|
+      assert_nothing_raised(call) { GeneratedRubyFrontend.parse("def m; #{call}; end") }
+    end
+  end
+
+  test "only local variables and implicit parameters are pinned by name" do
+    sources = ["%s", "x = _a = 1; %s", "proc { %s }", "proc { it; %s }", "proc { _1; %s }", "proc { |x| %s }",
+      "def m(x); %s; end", "x = 1; def m; %s; end", "proc { _1; proc { %s } }"].product(
+        ["1 => ^x", "1 in ^x", "1 in ^it", "1 in ^_1", "1 in ^_a", "1 in ^@x", "1 in ^(x)", "1 in [x, ^x]",
+          "case 1; in {a: ^x}; end"]
+      ).map { |scope, code| format(scope, code) }
+    valid, invalid = sources.partition { |source| valid_ruby?(source) }
+    assert_operator(invalid.length, :>, 10)
+    assert_empty(valid.reject { |source| accepted?(source) })
+    assert_empty(invalid.select { |source| accepted?(source) })
+    assert_name_error(/\A`x` is not a local variable\z/, "1 => ^x")
+  end
+
   test "forwarding errors name the reason" do
     {
       "f(...)" => "no `...` parameter", "def f(...); def h; g(...); end; end" => "no `...` parameter",
