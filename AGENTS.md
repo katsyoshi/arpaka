@@ -37,6 +37,7 @@ versions is not currently promised.
 - `vendor/ruby-4.0/`, `vendor/ruby-4.1/`: the same files of the v4.0.10 and v4.1.0 releases.
 - `sig/lrama/ruby.rbs`: RBS declarations.
 - `test/lrama/*_test.rb`: Test::Unit tests; `test/test_helper.rb` loads the library.
+- `test/property/*_test.rb`: property-based tests; `test/property_helper.rb` runs them with Pbt.
 - `arpaka.gemspec`: gem metadata and runtime dependencies.
 - `Gemfile`: development dependencies.
 - `.github/workflows/main.yml`: CI runs `bundle exec rake` with `RUBY_BOX=1`.
@@ -45,6 +46,7 @@ versions is not currently promised.
 
 - `bin/setup`: install dependencies with Bundler.
 - `RUBY_BOX=1 bundle exec rake test`: run the test suite.
+- `RUBY_BOX=1 bundle exec rake test:property`: run only the property-based tests; `PBT_SEED` and `PBT_CASES` set the seed and the number of cases.
 - `RUBY_BOX=1 bundle exec rake test:compatibility`: test the RubyVM comparison tool.
 - `RUBY_BOX=1 bundle exec rake`: verify generation, tests and installed packaging.
 - `RUBY_BOX=1 OUTPUT=/path/to/frontend.rb bundle exec rake ruby:generate`: generate a standalone frontend.

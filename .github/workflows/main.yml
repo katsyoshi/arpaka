@@ -40,7 +40,52 @@ jobs:
       - name: Run the default task
         env:
           RUBY_BOX: '1'
+          PBT_CASES: '1000'
         run: bundle exec rake
+
+  # Looks for new counterexamples with another seed every day. A new attempt of the
+  # same run uses the same seed.
+  property:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    name: Property-based tests (Ruby ${{ matrix.ruby }})
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby:
+          - '4.0'
+          - '4.1'
+          - 'head'
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          rubygems: latest
+          bundler: latest
+          bundler-cache: true
+      - name: Run the property-based tests
+        shell: bash
+        env:
+          RUBY_BOX: '1'
+          PBT_SEED: ${{ github.run_id }}
+          PBT_CASES: '10000'
+        run: bundle exec rake test:property 2>&1 | tee property.log
+      - name: Record the seed and the results
+        if: always()
+        env:
+          PBT_SEED: ${{ github.run_id }}
+        run: |
+          {
+            echo "Seed: $PBT_SEED"
+            echo '````text'
+            cat property.log
+            echo '````'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   ractor-compatibility:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
