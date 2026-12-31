@@ -4,11 +4,14 @@ class Builder
   BlockBody = Data.define(:parameters, :body, :style)
   # Local variables of one scope. A block also sees the variables of its parent.
   # `numbered_reads` has a read of a numbered parameter for each inner block that
-  # contains one, at any depth.
-  LocalScope = Data.define(:names, :parent, :numbered_reads) do
-    def initialize(names: {}, parent: nil, numbered_reads: [])
+  # contains one, at any depth. `parameters` has the names of the parameters that
+  # are declared so far by kind, or nil for one without a name.
+  LocalScope = Data.define(:names, :parent, :numbered_reads, :parameters) do
+    def initialize(names: {}, parent: nil, numbered_reads: [], parameters: {})
       super
     end
+
+    def anonymous?(kind) = parameters.key?(kind) && parameters[kind].nil?
   end
   NUMBERED_PARAMETERS = (1..9).map { |number| :"_#{number}" }.freeze
   private_constant :BlockBody, :LocalScope, :NUMBERED_PARAMETERS
@@ -124,7 +127,43 @@ class Builder
   end
 
   def forwarded_block_pass
-    block_pass([], AST::LocalRead.new(:&))
+    block_pass([], forwarded_parameter(:block, :&))
+  end
+
+  # `*`, `**` or `&` as an argument. Only the parameters of the method are
+  # forwarded, and a block between them must not have the same kind.
+  def forwarded_parameter(kind, name)
+    scope = @local_scopes.last
+    while scope.parent
+      reject_forwarding("anonymous `#{name}` is also a parameter of the block") if scope.anonymous?(kind)
+      scope = scope.parent
+    end
+    declared = scope.anonymous?(kind)
+<% if runtime["forward_block_of_all"] -%>
+    declared ||= kind == :block && scope.anonymous?(:forwarding)
+<% end -%>
+    reject_forwarding("no anonymous `#{name}` parameter") unless declared
+    AST::LocalRead.new(name)
+  end
+
+  # `...` as the last argument.
+  def forwarded_arguments
+    scope = @local_scopes.last
+    scope = scope.parent while scope.parent
+    reject_forwarding("no `...` parameter") unless scope.anonymous?(:forwarding)
+    AST::Parameter.new(:forwarding, nil, nil)
+  end
+
+  # `...` as the last parameter.
+  def forwarding_parameter
+    scope = @local_scopes.last
+    reject_forwarding("`...` is not allowed as a lambda parameter") if scope.parent
+    reject_forwarding("`...` is not allowed after a rest parameter") if scope.parameters.key?(:rest)
+    parameter(:forwarding, nil)
+  end
+
+  def reject_forwarding(message)
+    raise InvalidSyntax.new(message)
   end
 
 <% if runtime.fetch("builder_methods", []).include?("keyword_arguments") -%>
@@ -175,10 +214,21 @@ class Builder
   end
 
   def block_call(call, body)
+    reject_two_blocks(call)
     if body.is_a?(BlockBody)
       AST::BlockCall.new(call, body.parameters, body.body, body.style)
     else
       AST::BlockCall.new(call, nil, body_nodes(body), nil)
+    end
+  end
+
+  # `f(&block) { }` and `f(...) { }` would pass two blocks.
+  def reject_two_blocks(call)
+    return unless call.respond_to?(:arguments)
+
+    last = Array(call.arguments).last
+    if last.is_a?(AST::BlockPass) || last.is_a?(AST::Parameter)
+      raise InvalidSyntax.new("both a block argument and a block are given")
     end
   end
 
@@ -342,6 +392,7 @@ class Builder
   def parameter(kind, name, value = nil)
     # The name of a parameter with a default value was declared before the value.
     declare_parameter(name) unless [:optional, :keyword_optional].include?(kind)
+    @local_scopes.last.parameters[kind] = name
     AST::Parameter.new(kind, name, value)
   end
 
@@ -764,11 +815,14 @@ class Builder
     value.to_sym
   end
 
-  def declare_local(name, node = nil)
-    if NUMBERED_PARAMETERS.include?(name)
-      raise InvalidSyntax.new("`#{name}` is reserved for numbered parameters", node)
-    end
+  def reject_numbered_parameter(name, node = nil)
+    return unless NUMBERED_PARAMETERS.include?(name)
 
+    raise InvalidSyntax.new("`#{name}` is reserved for numbered parameters", node)
+  end
+
+  def declare_local(name, node = nil)
+    reject_numbered_parameter(name, node)
     @local_scopes.last.names[name] = true if name.is_a?(Symbol)
     name
   end
@@ -824,7 +878,9 @@ class Builder
     value
   end
 
+  # `value` is the name of the method, after its receiver if it has one.
   def begin_method_scope(value)
+    reject_numbered_parameter(Array(value).last.to_sym)
     begin_scope
     value
   end

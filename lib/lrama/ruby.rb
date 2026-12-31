@@ -15,11 +15,7 @@ module Lrama
       code = generate(source, filename: filename, class_name: class_name,
         mode: mode, allow_error_rules: allow_error_rules)
       box = ::Ruby::Box.new
-      begin
-        box.eval(code)
-      rescue SyntaxError => error
-        raise Error, "Invalid generated Ruby for #{filename}: #{error.message}"
-      end
+      box.eval(code)
       box.const_get(class_name, false)
     end
   end

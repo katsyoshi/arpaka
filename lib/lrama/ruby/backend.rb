@@ -23,12 +23,13 @@ module Lrama
 
         context = Lrama::Context.new(states)
         tokens = token_names(grammar)
-        actions = grammar.rules.filter_map do |rule|
-          next if recognizer || !rule.token_code
-          "    when #{rule.id + 1}\n#{translate_action(rule)}\n"
-        end.join
-        ParserEmitter.new.emit(class_name: class_name, context: context, tokens: tokens,
+        rules = recognizer ? [] : grammar.rules.select(&:token_code)
+        translated = rules.map { |rule| [rule, translate_action(rule)] }
+        actions = translated.map { |rule, code| "    when #{rule.id + 1}\n#{code}\n" }.join
+        source = ParserEmitter.new.emit(class_name: class_name, context: context, tokens: tokens,
           actions: actions, recognizer: recognizer, configuration: recognizer ? {} : configuration(grammar))
+        validate_syntax!(source, translated, filename)
+        source
       end
 
       # Returns the grammar if everything in it can be generated, whether or not it
@@ -110,6 +111,28 @@ module Lrama
           code[reference.first_column...reference.last_column] = replacement
         end
         code
+      end
+
+      # Code of the grammar is copied into the parser, which is not run here.
+      def validate_syntax!(source, actions, filename)
+        return unless (error = syntax_error(source))
+
+        # An action of its own shows the lines of the grammar instead of the parser.
+        actions.each do |rule, code|
+          line = rule.token_code.line
+          reason = syntax_error("def action(values, yyval)\n#{code}\nend", filename, line - 1)
+          next unless reason
+
+          raise Error, "Invalid Ruby in the action at #{filename}:#{line} for the rule `#{rule.display_name}`:\n#{reason}"
+        end
+        raise Error, "Invalid generated Ruby for #{filename}: #{error}"
+      end
+
+      def syntax_error(code, filename = "(generated parser)", line = 1)
+        RubyVM::InstructionSequence.compile(code, filename, filename, line)
+        nil
+      rescue SyntaxError => error
+        error.message
       end
 
       def token_names(grammar)

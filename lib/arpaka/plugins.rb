@@ -31,15 +31,16 @@ module Arpaka
     # frontend without `source_files` accepts only a grammar file.
     Frontend = Data.define(:name, :path, :constant, :class_name, :source_files, :options, :checks)
 
-    # Frontend names share their position on the command line with commands.
-    COMMANDS = %w[generate check help plugin version].freeze
+    # Frontend names share their position on the command line with commands. `sample`
+    # is the older name of the custom frontend, which is kept until Arpaka 3.0.
+    RESERVED_NAMES = %w[generate check help plugin version sample].freeze
 
     @frontends = {}
 
     class << self
       def register(frontend)
         name = frontend.name
-        raise Error, "Frontend name is reserved for a command: #{name}" if COMMANDS.include?(name)
+        raise Error, "Frontend name is reserved: #{name}" if RESERVED_NAMES.include?(name)
         raise Error, "Frontend is already registered: #{name}" if @frontends.key?(name)
 
         @frontends[name] = frontend

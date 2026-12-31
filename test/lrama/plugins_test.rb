@@ -61,6 +61,35 @@ class PluginsTest < Test::Unit::TestCase
     assert_equal(expected, generated("generate", "--parse-y", grammar, *options))
   end
 
+  test "invalid Ruby in a grammar is not written" do
+    output = path("output.rb")
+    {
+      "%%\nstart: %empty { $$ = 1 + };\n" => /Invalid Ruby in the action at .*bad\.y:2 for the rule `start -> .*yyval = 1 \+/m,
+      "%token A\n%%\ns: A\n | A A {\n  class X; end\n };\n" => /bad\.y:4 for the rule `s -> A A`:.*bad\.y:5: syntax error/m,
+      "%token A\n%code ruby {\ndef x(a b)\nend\n}\n%%\ns: A;\n" => /Invalid generated Ruby for .*bad\.y: .*def x\(a b\)/m
+    }.each do |grammar, message|
+      bad = path("bad.y", grammar)
+      [["custom", "generate", bad], ["sample", "generate", "-y", bad]].each do |command|
+        assert_cli_error(message, *command, "-o", output)
+        assert_cli_error(message, *command, "-o", output, "--force")
+        assert_false(File.exist?(output))
+
+        path("output.rb", "KEPT = 1\n")
+        assert_cli_error(message, *command, "-o", output, "--force")
+        assert_equal("KEPT = 1\n", File.read(output))
+        File.delete(output)
+      end
+      assert_equal(["bad.y"], Dir.children(@directory))
+    end
+  end
+
+  test "checking the generated code does not run it" do
+    marker = path("marker")
+    code = "File.write(#{marker.dump}, \"\")"
+    generated("custom", "generate", path("code.y", "%token A\n%code ruby { #{code} }\n%%\ns: A { #{code} };\n"))
+    assert_false(File.exist?(marker))
+  end
+
   test "the custom frontend generates a parser from Ruby actions" do
     source = generated("custom", "generate", CALCULATOR)
     assert_equal(Lrama::Ruby.generate(File.read(CALCULATOR), filename: CALCULATOR, class_name: "Parser"), source)
@@ -151,6 +180,10 @@ class PluginsTest < Test::Unit::TestCase
   test "frontend names are unique and differ from commands" do
     assert_raise(Arpaka::Error) { Arpaka::Plugins.register(WORD_LIST.with(name: "ruby")) }
     assert_raise(Arpaka::Error) { Arpaka::Plugins.register(WORD_LIST.with(name: "check")) }
+    # The command line uses this older name of the custom frontend.
+    sample = Arpaka::Plugins["custom"].with(name: "sample", class_name: "Other")
+    error = assert_raise(Arpaka::Error) { Arpaka::Plugins.register(sample) }
+    assert_equal("Frontend name is reserved: sample", error.message)
     assert_equal(%w[ruby custom], Arpaka::Plugins.names)
   end
 end

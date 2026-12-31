@@ -48,6 +48,22 @@ class Ruby34ProfileTest < Test::Unit::TestCase
     end
   end
 
+  test "anonymous arguments of Ruby 3.4 are forwarded only from parameters of the method" do
+    parse_y = ExternalSources.path("ruby_3_4") || omit("Run rake test:sources")
+
+    frontend = Arpaka.compile(parse_y: parse_y, class_name: "Ruby34ForwardingFrontend")
+    [
+      "f(...)", "f(*)", "f(**)", "f(&)", "def f(*a); g(*); end", "def f(...); g(*); end", "def f(...); def h; g(...); end; end",
+      "->(...) { f(...) }", "def f(*a, ...); end", "def f(*); proc { |*| g(*) }; end", "def f(...); g(...) { }; end",
+      "def f(...); g(&); end",
+      "def _1; end", "def self._1; end"
+    ].each { |source| assert_raise(frontend::ParseError, source) { frontend.parse(source) } }
+    [
+      "def f(...); proc { g(1, ...) }; end", "def f(*, **, &); ->(x) { g(*, **, &) }; end", "def f a, ...\n g(...)\nend",
+      "def _10; end", "def _1=(a); end"
+    ].each { |source| assert_nothing_raised(source) { frontend.parse(source) } }
+  end
+
   test "Ruby 3.4 parameters agree with RubyVM" do
     parse_y = ExternalSources.path("ruby_3_4") || omit("Run rake test:sources")
 
