@@ -49,11 +49,16 @@ jobs:
     name: Ractor compatibility (Ruby ${{ matrix.ruby }})
     strategy:
       fail-fast: false
+      # Each Ruby is compared with the frontend of its own grammar. `vendor/ruby`
+      # is a development revision.
       matrix:
-        ruby:
-          - '4.0'
-          - '4.1'
-          - 'head'
+        include:
+          - ruby: '4.0'
+            ruby-source: vendor/ruby-4.0
+          - ruby: '4.1'
+            ruby-source: vendor/ruby-4.1
+          - ruby: 'head'
+            ruby-source: vendor/ruby
 
     steps:
       - uses: actions/checkout@v6
@@ -150,8 +155,9 @@ jobs:
       - name: Generate frontend
         env:
           RUBY_BOX: '1'
+          RUBY_SOURCE: ${{ matrix.ruby-source }}
         run: >-
-          bundle exec ruby -Ilib exe/arpaka generate --ruby-source vendor/ruby
+          bundle exec ruby -Ilib exe/arpaka generate --source-dir "$RUBY_SOURCE"
           --class-name CompatibilityFrontend --output ractor-frontend.rb
       - name: Run Thread compatibility check
         env:
