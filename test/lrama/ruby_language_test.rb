@@ -2221,10 +2221,10 @@ class ArpakaTest < Test::Unit::TestCase
 
   PATTERNS = ["a", "_a", "[a, a]", "[_a, _a]", "[a, *a]", "[*, a, *a]", "[a, [b, {c: a}]]", "[a, b, *c, d]",
     "{a:, a:}", "{_a:, _a:}", "{a: 1, a: 2}", "{a: 1, \"a\": 2}", "{a: b, b:}", "{a: {a: 1}, b: {a: 2}}", "{a:, **b}",
-    "{a:, **a}", "{A:}", "{a?:}", "{\"a b\":}", "{\"a\":}", "{あ:}", "{É:}", "{nil:}", "{\"\#{x}\": 1}", "{\"\#{x}\":}",
+    "{A:}", "{a?:}", "{\"a b\":}", "{\"a\":}", "{あ:}", "{É:}", "{nil:}", "{\"\#{x}\": 1}", "{\"\#{x}\":}",
     "X(a, a)", "X[a:, b: a]", "1 => a", "[1 => a, a]", "1 | 2 => a", "a | 1", "1 | a", "_a | _b", "[a] | 1", "[*a] | 1",
     "[*, a, *] | 1", "{a:} | 1", "{a: 1 | b}", "{**_a} | 1", "X(a) | 1", "X(1) | X(_) | nil", "(1 => a) | 2",
-    "[1 | 2, a]", "[a, 1 | 2]", "[_a, 1 | 2]", "1 | [2 | 3, a]", "{a: 1 | 2, b:}", "[a, ^(1 in a)]", "^(x) | 1",
+    "[1 | 2, a]", "[_a, 1 | 2]", "1 | [2 | 3, a]", "{a: 1 | 2, b:}", "[a, ^(1 in a)]", "^(x) | 1",
     "[a, ^(1 in b), b]", "[a, -> { 1 in 2 | 3 }]", "^(case 2; in a; a; end) | 2"].freeze
 
   test "variables and keys in patterns are checked" do
@@ -2242,9 +2242,15 @@ class ArpakaTest < Test::Unit::TestCase
       "1 => [a, a]" => "`a` is assigned twice in a pattern", "1 => {a: 1, a: 2}" => "`a` is a repeated key of a pattern",
       "1 => {A:}" => "`A` is not a valid name of a local variable",
       "1 => {\"\#{x}\":}" => "a key of a pattern cannot be interpolated",
-      "case 1; in 1 | b; end" => "`b` is assigned in an alternative pattern",
-      "case 1; in [a, 1 | 2]; end" => "an alternative pattern is not allowed after an assignment to a variable"
+      "case 1; in 1 | b; end" => "`b` is assigned in an alternative pattern"
     }.each { |source, message| assert_name_error(/\A#{Regexp.escape(message)}\z/, source) }
+  end
+
+  # Ruby 4.1 decides the opposite for both.
+  test "variables in patterns are checked as in Ruby 4.0" do
+    error = assert_raise(GeneratedRubyFrontend::ParseError) { GeneratedRubyFrontend.parse("case 1; in [a, 1 | 2]; end") }
+    assert_equal("an alternative pattern is not allowed after an assignment to a variable", error.message)
+    assert_nothing_raised { GeneratedRubyFrontend.parse("1 => {a:, **a}") }
   end
 
   # The parser of Ruby accepts it, but its compiler does not.
