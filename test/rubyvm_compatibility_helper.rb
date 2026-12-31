@@ -805,12 +805,20 @@ module RubyVMCompatibility
   module_function
 
   def rubyvm(source)
-    root = RubyVMReference.parse(source, keep_script_lines: false).children.fetch(2)
-    result = Compatibility::Normalizer.new.rubyvm(root)
-    result&.first == :sequence ? result : [:sequence, result.nil? ? [] : [result]]
+    normalize_rubyvm(RubyVMReference.parse(source, keep_script_lines: false))
   end
 
   def arpaka(frontend, source)
-    RubyVMReference.keyword_arguments_as_hash(Compatibility::Normalizer.new.arpaka(frontend.parse(source)))
+    normalize_arpaka(frontend.parse(source))
+  end
+
+  # The same as above for trees that are already parsed.
+  def normalize_rubyvm(tree)
+    result = Compatibility::Normalizer.new.rubyvm(tree.children.fetch(2))
+    result&.first == :sequence ? result : [:sequence, result.nil? ? [] : [result]]
+  end
+
+  def normalize_arpaka(tree)
+    RubyVMReference.keyword_arguments_as_hash(Compatibility::Normalizer.new.arpaka(tree))
   end
 end

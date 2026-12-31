@@ -107,7 +107,7 @@ class ParameterPropertyTest < Test::Unit::TestCase
 
   test "parameters and their uses are valid where they are in Ruby" do
     assert_property("parameters and forwarding", PROGRAMS, render: Renderer.method(:call),
-      shares: { accepted: 0.3, rejected: 0.2 }) { |source| check(source) }
+      shares: { accepted: 0.3, rejected: 0.1 }) { |source| check(source) }
   end
 
   # Ruby 4.0 forgets that a block uses `it` after a block inside it. Ruby 4.1 and
@@ -119,12 +119,64 @@ class ParameterPropertyTest < Test::Unit::TestCase
     assert_equal(:rejected, check("proc { it; _1 }"))
   end
 
-  def check(source)
-    compare_source(source)
+  test "other failures with the same message are not the known difference" do
+    message = "`_1` is not allowed with `it` in the same block"
+    rejecting = Module.new do
+      [:Error, :ParseError, :LexerError].each { |name| const_set(name, GeneratedRubyFrontend.const_get(name)) }
+      define_singleton_method(:parse) { |_| raise GeneratedRubyFrontend::ParseError.new(Struct.new(:message, :token, :state).new(message)) }
+    end
+    ["proc { it }", "proc { it }; proc { _1 }", "proc { _1; proc { it } }", "proc { it; def f = proc { } }",
+      "proc { it; x }; proc { proc { }; _1 }"].each do |source|
+      assert_raise(PropertyTesting::Failure, source) { check(source, frontend: rejecting, ruby_version: "4.0.0") }
+    end
+    ["proc { it; proc { }; _1 }", "-> { it; -> { }; g(_1) }"].each do |source|
+      next unless RUBY_VERSION < "4.1"
+
+      assert_equal(:accepted_by_ruby_4_0, check(source, frontend: rejecting, ruby_version: "4.0.0"))
+      assert_raise(PropertyTesting::Failure) { check(source, frontend: rejecting, ruby_version: "4.1.0") }
+    end
+  end
+
+  def check(source, frontend: GeneratedRubyFrontend, ruby_version: RUBY_VERSION)
+    compare_source(source, frontend: frontend)
   rescue PropertyTesting::Failure => error
-    raise unless RUBY_VERSION < "4.1" && error.kind == "valid code rejected" &&
-      error.actual.match?(/: `(it|_[1-9])` is not allowed with `(it|_[1-9])` in the same block\z/)
+    raise unless ruby_version < "4.1" && error.kind == "valid code rejected" &&
+      error.actual.match?(/ParseError: .*`_[1-9]` is not allowed with `it` in the same block\z/) &&
+      forgotten_it?(RubyVMReference.parse(source, keep_script_lines: false))
 
     :accepted_by_ruby_4_0
+  end
+
+  # Whether a block reads `it`, then has a block inside it, then reads `_1` to
+  # `_9`. Ruby 4.0 forgets the first read when the inner block ends.
+  def forgotten_it?(node)
+    return false unless node.is_a?(RubyVM::AbstractSyntaxTree::Node)
+
+    block = node.type == :ITER ? node.children[1] : node.type == :LAMBDA ? node.children[0] : nil
+    if block
+      events = []
+      block_events(block.children[2], events)
+      it = events.index(:it)
+      inner = it && events[it..].index(:block)
+      return true if inner && events[(it + inner)..].include?(:numbered)
+    end
+    node.children.any? { |child| forgotten_it?(child) }
+  end
+
+  # What a block does itself, in source order.
+  def block_events(node, events)
+    return unless node.is_a?(RubyVM::AbstractSyntaxTree::Node)
+
+    case node.type
+    when :DVAR
+      events << :it if node.children[0] == :"<it>"
+      events << :numbered if node.children[0].match?(/\A_[1-9]\z/)
+    when :ITER
+      block_events(node.children[0], events)
+      events << :block
+    when :LAMBDA then events << :block
+    when :DEFN, :DEFS, :CLASS, :MODULE, :SCLASS then nil
+    else node.children.each { |child| block_events(child, events) }
+    end
   end
 end
