@@ -196,6 +196,10 @@ The forms from before Arpaka 2.3 (`arpaka generate --ruby-source DIR`,
 `arpaka generate --parse-y FILE` and `arpaka sample generate -y FILE`) still work
 and will be removed in Arpaka 3.0.
 
+`arpaka ruby check FILE` and `arpaka custom check FILE` report problems of a grammar,
+such as shift/reduce conflicts and rules without an Action, without generating a
+parser. See [the usage guide](docs/usage.md#checking-a-grammar).
+
 The consumer only needs the generated file and Ruby 4.0 or later:
 
 ```ruby

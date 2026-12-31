@@ -249,6 +249,30 @@ The forms from before Arpaka 2.3 (`arpaka generate --ruby-source DIR`,
 `arpaka generate --parse-y FILE` and `arpaka sample generate -y FILE`) still work
 and will be removed in Arpaka 3.0.
 
+## Checking a grammar
+
+`arpaka check` reports problems of a grammar without generating a parser:
+
+```sh
+RUBY_BOX=1 bundle exec arpaka ruby check /path/to/parse.y
+RUBY_BOX=1 bundle exec arpaka custom check /path/to/parser.y --conflicts
+RUBY_BOX=1 bundle exec arpaka check --source-dir /path/to/ruby
+```
+
+| Option | Frontends | Reports | Result |
+| --- | --- | --- | --- |
+| `--conflicts` | all | shift/reduce conflicts other than the number in `%expect`, and all reduce/reduce conflicts | error |
+| `--missing-actions` | `ruby` | rules without an Action, which raise `UnsupportedSyntax` in the generated frontend | error |
+| `--upstream-changes` | `ruby` | files that differ from the Ruby source recorded in Arpaka | warning |
+| `--style` | all | warnings of Lrama, such as empty rules without `%empty` | warning |
+
+Without an option, all checks of the frontend run. The exit status is 1 if there is
+an error and 0 if there are only warnings. A grammar that cannot be read, for example
+because of a syntax error or an undefined symbol, always fails.
+
+`--missing-actions` does not report the few rules that Arpaka is known not to support.
+The `parse.y` of the Ruby releases has `--style` warnings too.
+
 ## Frontend scope and limitations
 
 The frontend currently covers literals, assignments, calls, collections, and

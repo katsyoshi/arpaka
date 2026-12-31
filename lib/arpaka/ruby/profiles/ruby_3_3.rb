@@ -6,6 +6,7 @@
  "recorded_rules" => "profiles/ruby_3_3_rules.json",
  "source_tag" => "v3_3_10",
  "source_revision" => "343ea050023cfc0374fdea6fdf625b2f57b716a4",
+ "source_files" => { "parse.y" => "0347b145280f89b0052aaaa506aa2022c9abdfa2c37677203d53a1a2b3e35861" },
  "source_sha256" => "0347b145280f89b0052aaaa506aa2022c9abdfa2c37677203d53a1a2b3e35861",
  "runtime" => {
    "ast_nodes" => %w[self assignment singleton_method singleton_class pattern keyword_arguments].freeze,

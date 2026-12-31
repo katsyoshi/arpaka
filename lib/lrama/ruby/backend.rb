@@ -2,6 +2,7 @@
 
 require "lrama"
 require "ripper"
+require_relative "conflicts"
 require_relative "parser_emitter"
 
 module Lrama
@@ -17,9 +18,9 @@ module Lrama
         states = Lrama::States.new(grammar, Lrama::Tracer.new($stderr))
         states.compute
         states.compute_ielr if grammar.ielr_defined?
-        if states.rr_conflicts_count.positive? || states.sr_conflicts_count != (grammar.expect || 0)
-          raise Error, conflict_message(states, filename, grammar.expect || 0)
-        end
+        conflicts = Conflicts.message(states, filename, grammar.expect || 0)
+        raise Error, conflicts if conflicts
+
         context = Lrama::Context.new(states)
         tokens = token_names(grammar)
         actions = grammar.rules.filter_map do |rule|
@@ -28,6 +29,16 @@ module Lrama
         end.join
         ParserEmitter.new.emit(class_name: class_name, context: context, tokens: tokens,
           actions: actions, recognizer: recognizer, configuration: recognizer ? {} : configuration(grammar))
+      end
+
+      # Returns the grammar if everything in it can be generated, whether or not it
+      # has shift/reduce or reduce/reduce conflicts.
+      def load(source, filename:)
+        grammar = parse(source, filename)
+        validate_features!(grammar, allow_error_rules: false)
+        configuration(grammar)
+        grammar.rules.each { |rule| translate_action(rule) if rule.token_code }
+        grammar
       end
 
       private
@@ -133,28 +144,6 @@ module Lrama
           unsupported << "error recovery rules"
         end
         raise Error, "Not supported by the Ruby backend yet: #{unsupported.join(', ')}" unless unsupported.empty?
-      end
-
-      def conflict_message(states, filename, expected)
-        lines = ["#{filename}: Unresolved conflicts: #{states.sr_conflicts_count} shift/reduce, " \
-          "#{states.rr_conflicts_count} reduce/reduce (expected #{expected} shift/reduce, 0 reduce/reduce)"]
-        states.states.each do |state|
-          state.conflicts.each do |conflict|
-            symbols = conflict.symbols.map(&:display_name).join(", ")
-            description = if conflict.type == :shift_reduce
-              "shift to state #{conflict.shift.to_state.id} or #{describe_reduction(conflict.reduce)}"
-            else
-              "#{describe_reduction(conflict.reduce1)} or #{describe_reduction(conflict.reduce2)}"
-            end
-            lines << "  State #{state.id} on #{symbols}: #{description}"
-          end
-        end
-        lines.join("\n")
-      end
-
-      def describe_reduction(reduction)
-        rule = reduction.item.rule
-        "reduce rule #{rule.id} (line #{rule.lineno}: #{rule.display_name})"
       end
     end
   end
