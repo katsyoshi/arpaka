@@ -39,13 +39,20 @@ inspection, not a replacement for pull request CI.
 
 The external repositories should be checked out by the CI job at the commit
 being inspected. The RubyVM Oracle JSONL should then be generated in the same
-job and with the same Ruby runtime used for the comparison. The Oracle is
+job with `benchmark/reference.rb`. The Oracle is
 temporary job data; it should not be committed to this repository.
 
-The frontend is generated from the grammar that belongs to the Ruby of the job:
-`vendor/ruby-4.0` for Ruby 4.0, `vendor/ruby-4.1` for Ruby 4.1 and the development
-revision in `vendor/ruby` for head. Add a line to the matrix of the workflow for a
-new version.
+The jobs cover two independent questions:
+
+- Does the frontend of a grammar agree with Ruby? The Oracle has to come from the
+  Ruby of that grammar, for example from Ruby 4.0 for `vendor/ruby-4.0`. The
+  development revision in `vendor/ruby` is compared with head.
+- Does a frontend return the same AST on every Ruby that can run it? The frontend of
+  the newest release grammar runs on each supported Ruby with the same Oracle.
+
+Not every combination is needed. For a new Ruby version, add its grammar to the
+first group and use it for the second. The grammars of Ruby 3.3 and 3.4 are not part
+of the inspection: the comparison does not support the ASTs of RubyVM 3.3 yet.
 
 The inspection should record the external repository commits, Ruby runtime,
 Ractor count, GC setting and result summary. The comparison report should be

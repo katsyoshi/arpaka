@@ -32,6 +32,7 @@ versions is not currently promised.
 - `lib/arpaka/ruby/`: Ruby frontend generator, CLI, source profiles, Action mappings and runtime templates.
 - `exe/arpaka`: installed generation command.
 - `tool/ruby/`: development entry point for frontend generation and checks.
+- `benchmark/reference.rb`: RubyVM ASTs that `benchmark/compatibility.rb` compares frontends with.
 - `tool/compatibility_issue.rb`: issue text for failed daily compatibility jobs.
 - `vendor/ruby/`: pinned grammar of a development revision between Ruby 4.0 and 4.1, and its license files.
 - `vendor/ruby-4.0/`, `vendor/ruby-4.1/`: the same files of the v4.0.10 and v4.1.0 releases.
