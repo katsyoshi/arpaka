@@ -31,6 +31,7 @@ module PropertyTesting
         Property failed: #{property}
           kind:     #{failure.kind}
           seed:     #{seed}
+          versions: #{RUBY_DESCRIPTION}, pbt #{Pbt::VERSION}
           trial:    #{trial}
           original: #{PropertyTesting.show(original)}
           shrunk:   #{PropertyTesting.show(shrunk)}#{" (stopped at the limit of #{MAX_SHRINKS} attempts)" if stop_reason == :max_shrinks}

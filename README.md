@@ -359,6 +359,12 @@ checks what must be true for all of them:
 - number literals, quoted strings and heredocs are valid in the generated frontend
   if they are in RubyVM's `parse.y`, and have the same type, value and encoding;
 - declarations and uses of parameters in nested scopes are valid if they are there;
+- static regexps, and patterns of `case/in`, `in` and `=>`, are valid if they are
+  there, and have the same source, options, encoding and structure;
+- `parse_with_locations` gives the same tree as `parse`, and ranges that are in order,
+  in the source and on the text of the written values;
+- parsing A, then B, then A gives the same result for A and does not change the
+  first tree;
 - `TableCodec` gives back the values that it compressed.
 
 Nothing that is generated is executed. `rake test` runs 100 cases of each property.
@@ -373,8 +379,9 @@ CI runs these tests in jobs of their own. Pull requests run 1,000 cases with the
 default seed. The daily run has 10,000 cases and uses its run ID as the seed. The
 summary of the run shows the seed.
 
-A failure shows the property, the seed, the number of the case, the input before and
-after shrinking, both results and a command that reproduces it. The inputs of a
+A failure shows the property, the seed, the Ruby and Pbt versions, the number of the
+case, the input before and after shrinking, both results and a command that
+reproduces it. The inputs of a
 property depend only on the seed and its name, not on the other tests or on
 `PBT_CASES`. A changed generator or another version of Pbt gives other inputs, so keep
 the shrunk input rather than the seed:
@@ -386,7 +393,9 @@ the shrunk input rather than the seed:
 
 If Ruby versions disagree, name the difference and the versions in the property, like
 `accepted_by_ruby_4_0` in `parameter_property_test.rb`. Do not make the comparison
-weaker for other inputs.
+weaker for other inputs. For a difference that the profile of that Ruby version
+follows, exclude a failure only if its frontend agrees with the running Ruby, as
+`ruby_4_1_difference?` does.
 
 ### Benchmark
 

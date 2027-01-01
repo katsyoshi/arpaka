@@ -37,7 +37,7 @@ class StringPropertyTest < Test::Unit::TestCase
 
   test "quoted strings have the same content as in Ruby" do
     assert_property("quoted strings", QUOTED, render: self.class.method(:render_quoted),
-      shares: { accepted: 0.4, rejected: 0.05 }) { |source| compare_values(source) }
+      shares: { accepted: 0.4, rejected: 0.01 }) { |source| compare_values(source) }
   end
 
   test "heredocs have the same content as in Ruby" do

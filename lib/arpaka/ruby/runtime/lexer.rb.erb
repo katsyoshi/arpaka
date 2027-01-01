@@ -337,6 +337,8 @@ class Lexer
     @class_superclass = false
     @local_variables = {}
     @nested = false
+    # Where comments and other ignored text end, by where they start.
+    @ignored = {}
   end
 
   def source_encoding_for(source)
@@ -365,11 +367,28 @@ class Lexer
       token = next_token
       yield token if token
     end
+    check_ascii_source
     @token_offsets = [@index, @index] if @track_offsets
     yield [0, nil]
   end
 
   private
+
+  # Only comments and the text after `__END__` can have other bytes than ASCII in a
+  # US-ASCII source. Escapes such as `"\xff"` are not such bytes.
+  def check_ascii_source
+    return unless @source_encoding == Encoding::US_ASCII.name
+
+    code = @source.dup
+    @ignored.each { |from, to| code[from...to] = " " * (to - from) }
+    offset = code.index(/[^\x00-\x7F]/n, @source_start)
+    return unless offset
+
+    # The position is that of the source, whose ignored text has newlines.
+    line = @source.byteslice(0, offset).count("\n") + 1
+    column = offset - (@source.byterindex("\n", offset) || -1) - 1
+    fail!("invalid multibyte char (US-ASCII)", offset, line, column)
+  end
 
   def eof?
     @index >= @source.bytesize
@@ -540,13 +559,16 @@ class Lexer
         source_character
         next
       end
+      start = @index
       if embedded_document?(@index)
         skip_embedded_document
+        @ignored[start] = @index
         next
       end
       break unless byte == 35
       advance
       skip_to_line_end
+      @ignored[start] = @index
     end
   end
 
@@ -822,6 +844,7 @@ class Lexer
     skip_identifier
     word = @source.byteslice(start, @index - start).force_encoding(@text_encoding)
     if word == "__END__" && end_data_marker?(start)
+      @ignored[start] = @source.bytesize
       @index = @source.bytesize
       return nil
     end
@@ -1033,6 +1056,8 @@ class Lexer
       start.positive? && [9, 32].include?(@source.getbyte(start - 1))
     command_character = true if @previous == :tFID && @previous_value.to_s.end_with?("!")
     command_character = true if @previous == :tCHAR && start.positive? && [9, 32].include?(@source.getbyte(start - 1))
+    # `x.*?a` passes `?a` to the operator method.
+    command_character = true if operator_name_before?
     command_character = false if command_character && ternary_question?(start)
     return operator_or_punctuation(start) unless (@context.begin_expression || command_character) &&
       byte(1) && !whitespace_byte?(byte(1))
@@ -1228,6 +1253,7 @@ class Lexer
     when :percent_q, :word, :regexp
       if mode == :regexp
         return "" if value == 10
+        return escaped if value >= 0x80
         # An escaped delimiter keeps its backslash if it means something in a
         # regexp.
         return escaped if delimiters.first == value && !REGEXP_DELIMITERS_WITH_MEANING.include?(value)
@@ -1406,7 +1432,7 @@ class Lexer
     result = +""
     tokens = []
     interpolated = false
-    in_class = false
+    # As in Ruby, `/` ends the literal in a character class too.
     until eof?
       value = byte
       if value == 92
@@ -1420,16 +1446,9 @@ class Lexer
           source_character
           next
         end
-        result << "\\" unless byte == 47
+        # Ruby drops a backslash before `/` and before a character that is not ASCII.
+        result << "\\" unless byte == 47 || byte >= 0x80
         result << byte.chr
-        advance
-      elsif value == 91
-        in_class = true
-        result << value.chr
-        advance
-      elsif value == 93
-        in_class = false
-        result << value.chr
         advance
       elsif value == 35 && byte(1) == 123
         tokens << [:tSTRING_CONTENT, result.dup.force_encoding(@source_encoding)] unless result.empty?
@@ -1441,7 +1460,7 @@ class Lexer
         result = +""
         interpolated = true
         tokens.concat(shorthand_interpolation_tokens(start, length))
-      elsif value == 47 && !in_class
+      elsif value == 47
         advance
         metadata = read_regexp_options(position)
         result.scan(/\(\?<([A-Za-z_][A-Za-z0-9_]*)>/) do
@@ -1449,7 +1468,7 @@ class Lexer
         end
         result.force_encoding(@source_encoding)
         tokens << [:tSTRING_CONTENT, result] unless result.empty?
-        force_regexp_encoding(tokens, metadata)
+        force_regexp_encoding(tokens, metadata, start)
         return [interpolated ? tokens : result, metadata]
       elsif crlf?
         result << source_character
@@ -1470,8 +1489,13 @@ class Lexer
     format("\\x%02X", escape_sequence(start).getbyte(0))
   end
 
-  def force_regexp_encoding(tokens, metadata)
+  def force_regexp_encoding(tokens, metadata, start)
     encoding = metadata[:encoding]
+    # `e`, `s` and `u` are checked even if `n` follows them. The builder compiles a
+    # static pattern, which finds its errors with `n` alone.
+    checked = metadata[:code]
+    checked ||= encoding if encoding == Encoding::US_ASCII.name && tokens.any? { |name, _| name == :tSTRING_DBEG }
+    check_regexp_encoding(tokens, checked, start) if checked
     if tokens.any? { |name, _| name == :tSTRING_DBEG }
       encoding ||= @source_encoding if @source_encoding == Encoding::US_ASCII.name
     else
@@ -1486,6 +1510,22 @@ class Lexer
       depth += 1 if name == :tSTRING_DBEG
       depth -= 1 if name == :tSTRING_DEND
       value.force_encoding(encoding) if name == :tSTRING_CONTENT && depth.zero?
+    end
+  end
+
+  # `/é/e` and `/é#{x}/n` in a UTF-8 source. The pattern keeps the bytes of the source, so it
+  # can only take another encoding if it is ASCII.
+  def check_regexp_encoding(tokens, encoding, start)
+    return if encoding == @source_encoding || encoding == Encoding::US_ASCII.name && @source_encoding == Encoding::BINARY.name
+
+    depth = 0
+    tokens.each do |name, value|
+      depth += 1 if name == :tSTRING_DBEG
+      depth -= 1 if name == :tSTRING_DEND
+      next unless name == :tSTRING_CONTENT && depth.zero? && !value.ascii_only?
+
+      option = { "US-ASCII" => "n", "EUC-JP" => "e", "Windows-31J" => "s", "UTF-8" => "u" }.fetch(encoding)
+      fail!("regexp encoding option '#{option}' differs from source encoding '#{@source_encoding}'", start)
     end
   end
 
@@ -1510,14 +1550,17 @@ class Lexer
     options |= 1 if modifiers.include?("i")
     options |= 2 if modifiers.include?("x")
     options |= 4 if modifiers.include?("m")
-    encoding = case modifiers.chars.reverse.find { |modifier| ["n", "e", "s", "u"].include?(modifier) }
-    when "n" then "US-ASCII"
-    when "e" then "EUC-JP"
-    when "s" then "Windows-31J"
-    when "u" then "UTF-8"
-    end
+    encodings = { "n" => "US-ASCII", "e" => "EUC-JP", "s" => "Windows-31J", "u" => "UTF-8" }
+    letters = modifiers.chars.select { |modifier| encodings.key?(modifier) }
+    encoding = encodings[letters.last]
+    # The last letter that names an encoding, which `n` does not.
+<% if runtime["n_drops_regexp_encoding"] -%>
+    code = encodings[letters.last] unless letters.last == "n"
+<% else -%>
+    code = encodings[letters.reject { |letter| letter == "n" }.last]
+<% end -%>
     options |= encoding == "US-ASCII" ? 32 : 16 if encoding
-    { options: options, encoding: encoding, source_encoding: @source_encoding,
+    { options: options, encoding: encoding, code: code, source_encoding: @source_encoding,
       once: modifiers.include?("o"), position: position }.freeze
   end
 
@@ -1547,7 +1590,7 @@ class Lexer
     end
     if kind == 114
       regexp_metadata = read_regexp_options(position)
-      force_regexp_encoding(content, regexp_metadata)
+      force_regexp_encoding(content, regexp_metadata, start)
     end
     token = { 113 => :tSTRING_BEG, 81 => :tSTRING_BEG, 87 => :tWORDS_BEG, 119 => :tWORDS_BEG,
               73 => :tSYMBOLS_BEG, 105 => :tSYMBOLS_BEG, 114 => :tREGEXP_BEG,
@@ -1685,11 +1728,12 @@ class Lexer
   def nested_lexer
     lexer = self.class.new("", filename: @filename, track_offsets: @track_offsets, fragment: true)
     lexer.context.local_scope = @context.local_scope
-    lexer.send(:nest, @source, @source_encoding, position, @nested ? @local_variables : {})
+    lexer.send(:nest, @source, @source_encoding, position, @nested ? @local_variables : {}, @ignored)
     lexer
   end
 
-  def nest(source, encoding, position, local_variables)
+  def nest(source, encoding, position, local_variables, ignored)
+    @ignored = ignored
     @source = source
     self.source_encoding = encoding
     @index, @line, @column, @heredoc_resume = position
@@ -1968,7 +2012,8 @@ class Lexer
   end
 
   def operator_or_punctuation(start)
-    if operator_method? && (text = operator_at(METHOD_OPERATORS))
+    # As in Ruby, `||` in `a.||` is one token and names no method.
+    if operator_method? && !["||", "&&"].include?(operator_at(OPERATORS)) && (text = operator_at(METHOD_OPERATORS))
       advance(text.bytesize)
       return [OP_TOKENS.fetch(text, text), nil]
     end
@@ -2096,11 +2141,20 @@ class Lexer
 
   def unicode_identifier_command_argument?(start)
     return false unless @previous == :tIDENTIFIER
-    return false unless @previous_value&.to_s&.match?(Regexp.new("\\p{Cf}"))
+    name = @previous_value&.to_s
+    # A binary source has no format characters.
+    return false if name.nil? || name.encoding == Encoding::BINARY || !name.match?(Regexp.new("\\p{Cf}"))
 
     before = start.positive? ? @source.getbyte(start - 1) : nil
     after = @source.getbyte(start + 1)
     whitespace_byte?(before) && !whitespace_byte?(after)
+  end
+
+  # Whether the token before is an operator that names a called method.
+  def operator_name_before?
+    [".", :tANDDOT].include?(@previous_previous) && METHOD_OPERATORS.values.flatten.any? do |operator|
+      OP_TOKENS.fetch(operator, operator) == @previous
+    end
   end
 
   def numeric_literal_follows?

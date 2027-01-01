@@ -11,8 +11,8 @@ module SourceProperties
 
   # Both parsers must accept or both must reject the source. Only the documented
   # errors for invalid code are a rejection: UnsupportedSyntax, trees that cannot
-  # be normalized and internal errors fail the property. The block compares the
-  # results for a source that is accepted.
+  # be normalized and internal errors fail the property. The block gets both
+  # trees of a source that is accepted.
   def compare_source(source, frontend: GeneratedRubyFrontend)
     reference = begin
       RubyVMReference.parse(source, keep_script_lines: false)
@@ -34,23 +34,40 @@ module SourceProperties
       raise PropertyTesting::Failure.new("valid code rejected", expected: "accepted", actual: "#{tree.class}: #{tree.message}")
     end
 
-    yield if block_given?
+    yield reference, tree if block_given?
     :accepted
   end
 
   # Compares types and encodings as well as values: 1 is not 1.0, and 0.0 not -0.0.
   def compare_values(source, frontend: GeneratedRubyFrontend)
-    compare_source(source, frontend: frontend) do
-      expected = RubyVMCompatibility.rubyvm(source)
-      actual = RubyVMCompatibility.arpaka(frontend, source)
+    compare_source(source, frontend: frontend) do |reference, tree|
+      expected = RubyVMCompatibility.normalize_rubyvm(reference)
+      actual = RubyVMCompatibility.normalize_arpaka(tree)
       unless expected == actual
         raise PropertyTesting::Failure.new("different values", expected: expected.inspect, actual: actual.inspect)
       end
     end
   end
 
+  # The frontends are generated from the development revision. Ruby 4.1 and later
+  # differ from it in a few rules that its profile follows. A failure of this kind
+  # is excluded only if the frontend of that profile agrees with the running Ruby.
+  def ruby_4_1_difference?(source, ruby_version: RUBY_VERSION)
+    return false if ruby_version < "4.1"
+
+    compare_values(source, frontend: SourceProperties.ruby_4_1_frontend)
+    true
+  rescue PropertyTesting::Failure
+    false
+  end
+
+  def self.ruby_4_1_frontend
+    @ruby_4_1_frontend ||= Arpaka.compile(ruby_source: RUBY_4_1_SOURCE, class_name: "PropertyRuby41Frontend")
+  end
+
   # Ruby puts the source and carets around the reason.
   def reason(error)
-    error.message.lines.map(&:strip).reject { |line| line.empty? || line.match?(/\A[\^~]+\z/) }.first
+    # The message quotes the source, which can have invalid bytes for its encoding.
+    error.message.dup.force_encoding(Encoding::UTF_8).scrub.lines.map(&:strip).reject { |line| line.empty? || line.match?(/\A[\^~]+\z/) }.first
   end
 end

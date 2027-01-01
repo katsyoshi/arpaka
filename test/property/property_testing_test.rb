@@ -75,6 +75,7 @@ class PropertyTestingTest < Test::Unit::TestCase
     assert_match(/shrunk: .*\\t\\r\\n/, text)
     assert_match(/shrunk: .*\\u00E9\\n/, text)
     assert_match(/seed:     3$/, text)
+    assert_include(text, "versions: #{RUBY_DESCRIPTION}, pbt #{Pbt::VERSION}")
     assert_match(/expected: one$/, text)
     assert_match(/actual:   two$/, text)
     assert_include(text, "PBT_SEED=3 PBT_CASES=#{report.trial} run")

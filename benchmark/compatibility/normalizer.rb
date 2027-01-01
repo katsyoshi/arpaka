@@ -1035,8 +1035,8 @@ module Compatibility
         unsupported!(:rubyvm, "pattern guard with fallback") unless fallback.nil?
         [:pattern, symbol(:guard_unless), [rubyvm_pattern(pattern), rubyvm(condition)]]
       when :OR
-        left, right = node.children
-        [:pattern, symbol(:or), [rubyvm_pattern(left), rubyvm_pattern(right)]]
+        # A chain of `|` is one node with all alternatives.
+        [:pattern, symbol(:or), flatten_alternatives(node.children.compact.map { |child| rubyvm_pattern(child) })]
       else
         [:pattern, symbol(:value), [rubyvm(node)]]
       end
@@ -1105,10 +1105,19 @@ module Compatibility
         return [:pattern, symbol(:value), [arpaka_expression(values.first)]] unless ast_name(values.first) == "LocalRead"
 
         [arpaka(values.first)]
+      when :or
+        flatten_alternatives(values.map { |item| arpaka(item) })
       else
         values.map { |item| arpaka(item) }
       end
       [:pattern, symbol(kind), normalized]
+    end
+
+    # Alternatives have no order of evaluation other than from left to right.
+    def flatten_alternatives(patterns)
+      patterns.flat_map do |pattern|
+        pattern.first == :pattern && pattern[1] == symbol(:or) ? pattern[2] : [pattern]
+      end
     end
 
     def arpaka_expression(value)

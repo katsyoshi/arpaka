@@ -2132,6 +2132,47 @@ class ArpakaTest < Test::Unit::TestCase
     ["def f(if:); end", "def f(_a: 1); end", "for A in b; end", "for @a, $b in c; end"].each { |source| assert_valid(source) }
   end
 
+  test "regexp options that name an encoding check the pattern" do
+    ["/é/e", "/é/s", "/é/en", "/é/ne", "/é/ue", "%r{é}e", "/é\#{1}/s", "/é\#{1}/n", "/\#{1}é/e",
+      "# encoding: binary\n/é/ne", "# encoding: binary\n/é/u"].each { |source| assert_lexer_error(source) }
+    ["/é/u", "/é/nu", "/é/eu", "/a/en", "/\\xA4\\xA2/e", "/\\xff\#{1}/n", "# encoding: binary\n/é/n",
+      "# encoding: binary\n%r{é}n"].each { |source| assert_valid(source) }
+  end
+
+  test "a backslash before a character that is not ASCII is dropped from a regexp" do
+    ["/\\é/", "%r{\\é}", "/[\\é]+/", "/\\\\é/"].each { |source| assert_literal(source) }
+  end
+
+  test "a slash ends a regexp in a character class" do
+    ["/[/]/", "/([^/]*)/"].each { |source| assert_name_error(/premature end of char-class/, source) }
+    ["/[\\/]/", "%r{[/]}"].each { |source| assert_valid(source) }
+  end
+
+  test "a US-ASCII source has other bytes only in ignored text" do
+    ["\"é\"", "é = 1", ":é", "%w[é]", "<<A\né\nA", "?é", "/é/", "\"a\#{\"é\"}\""].each do |code|
+      assert_lexer_error("# encoding: us-ascii\n#{code}")
+    end
+    ["# é\n1", "=begin\né\n=end\n1", "1\n__END__\né", "\"\\xff\"", "\"\#{ # é\n1}\""].each do |code|
+      assert_valid("# encoding: us-ascii\n#{code}")
+    end
+  end
+
+  test "an error in a US-ASCII source has the position after ignored lines" do
+    source = "# encoding: us-ascii\n=begin\né\n=end\n  \"é\""
+    error = assert_raise(GeneratedRubyFrontend::LexerError) { GeneratedRubyFrontend.parse(source) }
+    assert_equal("(ruby):5:3: invalid multibyte char (US-ASCII)", error.message)
+  end
+
+  test "operators after a dot are one token" do
+    ["a.|| b", "a&.&&(1)", "a::||(1)"].each { |source| assert_rejected(source) }
+    ["x.*?a", "x.+ ?a, 1", "x.<<?a", "x.a ?a", "a.-> b", "# encoding: binary\né - 1"].each { |source| assert_valid(source) }
+  end
+
+  def assert_rejected(source)
+    assert_raise(SyntaxError, source) { RubyVMReference.parse(source) }
+    assert_raise(GeneratedRubyFrontend::ParseError, source) { GeneratedRubyFrontend.parse(source) }
+  end
+
   def assert_lexer_error(source)
     assert_raise(SyntaxError, source.dump) { RubyVMReference.parse(source) }
     assert_raise(GeneratedRubyFrontend::LexerError, source.dump) { GeneratedRubyFrontend.parse(source) }
