@@ -250,7 +250,7 @@ module Compatibility
       when "Assignment" then arpaka_write(values[:target], values[:value])
       when "OpAssign"
         target = values[:target]
-        if ast_name(target) == "Field" && target.operator == :"::" && target.name.match?(/\A[[:upper:]]/)
+        if ast_name(target) == "Field" && target.operator == :"::" && constant_name?(target.name)
           receiver = target.receiver.nil? ? nil : arpaka(target.receiver)
           constant = if receiver.nil?
             [:absolute_constant, symbol(target.name)]
@@ -1079,7 +1079,7 @@ module Compatibility
 
     def arpaka_regexp_capture_names(node)
       return [] unless ast_name(node) == "RegexpLiteral" && node.value.is_a?(String)
-      Regexp.new(node.value).names.grep(/\A[^[:upper:]]/).map { |name| symbol(name.to_sym) }
+      Regexp.new(node.value).names.reject { |name| constant_name?(name) }.map { |name| symbol(name.to_sym) }
     rescue RegexpError
       unsupported!(:arpaka, "invalid static regexp while reading named captures")
     end
@@ -1118,6 +1118,14 @@ module Compatibility
       patterns.flat_map do |pattern|
         pattern.first == :pattern && pattern[1] == symbol(:or) ? pattern[2] : [pattern]
       end
+    end
+
+    # As Ruby does in every encoding, also for `É`, `ǅ` and binary names.
+    def constant_name?(name)
+      Object.const_defined?(name)
+      true
+    rescue NameError
+      false
     end
 
     def arpaka_expression(value)

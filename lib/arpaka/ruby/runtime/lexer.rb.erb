@@ -278,6 +278,18 @@ class Lexer
   REGEXP_OPTIONS = "imxonesu".bytes.freeze
   private_constant :REGEXP_DELIMITERS_WITH_MEANING, :REGEXP_OPTIONS
 
+  # Whether Ruby takes the name for that of a constant, as it does for `É` and
+  # `ǅ`. Ruby knows it for every encoding.
+  def self.constant_name?(name)
+    first = name.getbyte(0)
+    return first.between?(65, 90) if first < 128
+
+    Object.const_defined?(name)
+    true
+  rescue NameError
+    false
+  end
+
   RECEIVER_KEYWORDS = %i[keyword_self keyword_nil keyword_true keyword_false].freeze
 
   # Operators by their first byte. Longer ones come first, so that the first
@@ -889,7 +901,7 @@ class Lexer
         "while" => :modifier_while, "until" => :modifier_until,
         "rescue" => :modifier_rescue }.fetch(word, token)
     end
-    token ||= word == "do" ? do_token : (word.getbyte(0).between?(65, 90) ? :tCONSTANT : :tIDENTIFIER)
+    token ||= word == "do" ? do_token : (Lexer.constant_name?(word) ? :tCONSTANT : :tIDENTIFIER)
     [token, token == :keyword__LINE__ ? @line : word.to_sym]
   rescue EncodingError
     fail!("invalid UTF-8 identifier", start)
@@ -916,7 +928,7 @@ class Lexer
     keyword = word == "do" ? :keyword_do : KEYWORDS[word]
     # `def self.a` and `def nil.a` have a receiver. Other keywords are names.
     keyword = :tFID if keyword && @previous == :keyword_def && !RECEIVER_KEYWORDS.include?(keyword)
-    token = keyword || (word.end_with?("!", "?") ? :tFID : word.getbyte(0).between?(65, 90) ? :tCONSTANT : :tIDENTIFIER)
+    token = keyword || (word.end_with?("!", "?") ? :tFID : Lexer.constant_name?(word) ? :tCONSTANT : :tIDENTIFIER)
     [token, word.to_sym]
   end
 
@@ -1463,8 +1475,9 @@ class Lexer
       elsif value == 47
         advance
         metadata = read_regexp_options(position)
-        result.scan(/\(\?<([A-Za-z_][A-Za-z0-9_]*)>/) do
-          @local_variables[Regexp.last_match(1).to_sym] = true
+        result.scan(/\(\?<((?:[a-z_]|[^\x00-\x7F])(?:\w|[^\x00-\x7F])*)>/) do
+          name = Regexp.last_match(1)
+          @local_variables[name.to_sym] = true unless Lexer.constant_name?(name)
         end
         result.force_encoding(@source_encoding)
         tokens << [:tSTRING_CONTENT, result] unless result.empty?
@@ -2121,7 +2134,8 @@ class Lexer
     return true if receiver_operator?(@previous)
     return [:tCONSTANT, :tFID, :keyword_super, :keyword_yield].include?(@previous) unless @previous == :tIDENTIFIER
 
-    !local_variable?(@previous_value)
+    # As in Ruby, `_1 -1` subtracts from `_1`, also outside a block.
+    !@previous_value.to_s.match?(/\A_[1-9]\z/n) && !local_variable?(@previous_value)
   end
 
   # The parser knows the local variables, but an interpolation is read at once

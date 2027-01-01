@@ -505,7 +505,7 @@ module Arpaka::Ruby::Actions
     722 => ["pass_through", "$1"], 723 => ["ported", "@builder.begin_keyword_arguments(true)"], 724 => ["ported", "@builder.end_keyword_arguments($2)"],
     389 => ["ported", "@builder.def_node($1, $2, @builder.body_nodes($4))"],
     629 => ["empty", "nil"], 636 => ["empty", "nil"],
-    149 => ["pass_through", "$1"], 150 => ["pass_through", "$1"],
+    149 => ["ported", "@builder.reject_class_name($1)"], 150 => ["pass_through", "$1"],
     151 => ["ported", "@builder.absolute_constant($2)"],
     152 => ["ported", "@builder.variable(:constant, $1)"],
     153 => ["ported", "@builder.constant_path($1, $3)"],

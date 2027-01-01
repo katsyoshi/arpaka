@@ -153,7 +153,7 @@
   132 => ["ported", "@builder.assignment_target(@builder.constant_path($1, $3))"],
   133 => ["ported", "@builder.assignment_target(@builder.absolute_constant($2))"],
   134 => ["ported", "$1"],
-  135 => ["ported", "$1"],
+  135 => ["ported", "@builder.reject_class_name($1)"],
   136 => ["ported", "$1"],
   137 => ["ported", "@builder.absolute_constant($2)"],
   138 => ["ported", "@builder.variable(:constant, $1)"],
