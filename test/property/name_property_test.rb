@@ -15,7 +15,11 @@ class NamePropertyTest < Test::Unit::TestCase
     "class %s; end", "module %s; end", "class C < %s; end", "def %s; end", "def m(%s); end", "def m(%s:); end", "proc { |%s| %s }",
     "def m; %s = 1; end", "case 1; in %s then 1; end", "case 1; in %s(1) then 1; end", "1 => %s", "{%s: 1}", "x = {%s:}", "f(%s:)",
     "a.%s", "a.%s = 1", "a::%s()", ":%s", "for %s in a; end", "begin; rescue => %s; end", "/(?<%s>x)/ =~ y; %s",
-    "/(?<%s>x)/ =~ y; %s -1", "defined?(%s)"
+    "/(?<%s>x)/ =~ y; %s -1", "defined?(%s)",
+    # Interpolations are read before the parser sees what they assign.
+    '"#{/(?<%s>x)/ =~ y; %s -1}"', '"#{%r{(?<%s>x)} =~ y; %s -1}"', '"#{/(?\'%s\'x)/ =~ y; %s -1}"',
+    '"#{/(?<%s>x)/ =~ y}#{%s -1}"', '"#{/(?<%s>x)/ =~ %s -1}"', '"#{/(?<%s>x)/; %s -1}"',
+    '"#{/(?<%s>x)/ === y; %s -1}"', '"#{x + /(?<%s>x)/ =~ y; %s -1}"', '"#{%s -1}"', '"#{%s = 1; %s -1}"'
   )
   PROGRAMS = Pbt.tuple(Pbt.frequency([8, Pbt.constant("")], [1, Pbt.constant("# encoding: binary\n")]),
     Pbt.array(Pbt.tuple(USES, NAMES, NAMES), min: 1, max: 3))
