@@ -83,6 +83,119 @@ class PluginsTest < Test::Unit::TestCase
     end
   end
 
+  def with_umask(mask)
+    original = File.umask(mask)
+    begin
+      yield
+    ensure
+      File.umask(original)
+    end
+  end
+
+  def mode(file)
+    File.stat(file).mode & 0o7777
+  end
+
+  def generate_calculator(output, *options)
+    status, _, err = run_cli("custom", "generate", CALCULATOR, "--output", output, *options)
+    assert_equal([0, ""], [status, err])
+  end
+
+  test "a new output file follows the umask" do
+    {0o022 => 0o644, 0o077 => 0o600, 0o002 => 0o664, 0o000 => 0o666}.each do |mask, expected|
+      [[], ["--force"]].each do |options|
+        output = path("output-#{mask}-#{options.length}.rb")
+        with_umask(mask) { generate_calculator(output, *options) }
+        assert_equal(expected, mode(output), "umask #{format("%03o", mask)} #{options}")
+      end
+    end
+  end
+
+  test "a replaced output file keeps its permissions" do
+    [0o600, 0o640, 0o755, 0o400, 0o666].each do |permissions|
+      output = path("output-#{permissions}.rb", "old\n")
+      File.chmod(permissions, output)
+      with_umask(0o077) { generate_calculator(output, "--force") }
+      assert_equal(permissions, mode(output), format("%03o", permissions))
+      assert_include(File.read(output), "class Parser")
+    end
+  end
+
+  test "a symbolic link as the output is replaced and its target is not changed" do
+    target = path("target.rb", "kept\n")
+    File.chmod(0o600, target)
+    output = path("output.rb")
+    File.symlink(target, output)
+    assert_cli_error(/Output already exists/, "custom", "generate", CALCULATOR, "--output", output)
+    assert_true(File.symlink?(output))
+
+    with_umask(0o022) { generate_calculator(output, "--force") }
+    assert_false(File.symlink?(output))
+    assert_equal(0o600, mode(output))
+    assert_include(File.read(output), "class Parser")
+    assert_equal(["kept\n", 0o600], [File.read(target), mode(target)])
+  end
+
+  test "a symbolic link without a target file is replaced by a new file" do
+    directory = path("directory")
+    Dir.mkdir(directory, 0o700)
+    {"dangling.rb" => path("missing.rb"), "loop.rb" => path("loop.rb"), "to-directory.rb" => directory}.each do |name, target|
+      output = path(name)
+      File.symlink(target, output)
+      with_umask(0o027) { generate_calculator(output, "--force") }
+      assert_false(File.symlink?(output), name)
+      assert_equal(0o640, mode(output), name)
+    end
+    assert_false(File.exist?(path("missing.rb")))
+    assert_equal(0o700, mode(directory))
+    assert_empty(Dir.children(directory))
+  end
+
+  def assert_help(usage, *args)
+    status, out, err = run_cli(*args)
+    assert_equal([0, ""], [status, err], args.join(" "))
+    assert_match(usage, out, args.join(" "))
+  end
+
+  test "help is shown even when the source tree or other arguments are wrong" do
+    missing = path("missing")
+    wrong = [
+      ["--source-dir", missing], ["--source-dir=#{missing}"], ["--source-dir", @directory], ["--source-dir="],
+      ["--source-dir", missing, "--unknown"], ["--unknown"]
+    ]
+    %w[generate check].each do |command|
+      general = /\AUsage: arpaka FRONTEND generate FILE/
+      named = /\AUsage: arpaka ruby #{command} /
+      %w[--help -h].each do |help|
+        [*wrong, ["--source-dir"]].each do |args|
+          assert_help(general, command, *args, help)
+          assert_help(general, command, help, *args)
+        end
+        wrong.each { |args| assert_help(named, "ruby", command, *args, help) }
+        assert_help(named, "ruby", command, "--source-dir", help)
+        assert_help(named, "ruby", command, help, "--source-dir")
+      end
+    end
+    assert_help(/\AUsage: arpaka FRONTEND generate FILE/, "generate", "--ruby-source", missing, "--help")
+    assert_help(/\AUsage: arpaka custom generate /, "custom", "generate", "--output", "--help")
+    assert_false(File.exist?(path("--help")))
+  end
+
+  test "help of an existing source tree is that of its frontend" do
+    %w[generate check].each do |command|
+      [["--source-dir", RUBY_TREE], ["--source-dir=#{RUBY_TREE}"]].each do |args|
+        %w[--help -h --hel].each do |help|
+          assert_help(/\AUsing the ruby frontend\nUsage: arpaka ruby #{command} /, command, *args, help)
+        end
+      end
+    end
+  end
+
+  test "an argument after -- does not ask for help" do
+    assert_cli_error(/--output/, "custom", "generate", "--", "--help")
+    assert_cli_error(/name the frontend of the file/, "check", "--", "-h")
+  end
+
   test "checking the generated code does not run it" do
     marker = path("marker")
     code = "File.write(#{marker.dump}, \"\")"

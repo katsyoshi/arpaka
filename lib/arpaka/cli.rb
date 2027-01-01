@@ -7,6 +7,7 @@ require_relative "../arpaka"
 module Arpaka
   class CLI
     SOURCE_DIR = "--source-dir"
+    HELP = %w[--help -h].freeze
 
     def self.run(argv, out: $stdout, err: $stderr)
       new(out).run(argv.dup)
@@ -21,7 +22,7 @@ module Arpaka
 
     def run(args)
       name = args.shift
-      return show(usage) if ["--help", "-h"].include?(name)
+      return show(usage) if HELP.include?(name)
 
       if name == "generate"
         generate_without_name(args)
@@ -66,7 +67,7 @@ module Arpaka
 
     def run_named(frontend, args, **forms)
       commands = frontend.checks.empty? ? %w[generate] : %w[generate check]
-      unless [*commands, "--help", "-h"].include?(args.first)
+      unless [*commands, *HELP].include?(args.first)
         raise OptionParser::InvalidArgument, "expected #{commands.join(" or ")}"
       end
 
@@ -75,10 +76,10 @@ module Arpaka
     end
 
     def check_without_name(args)
+      return help_without_name(args) { |frontend| check(frontend, args) } if help?(args)
+
       if (directory = source_directory(args))
         check(detect(directory), args)
-      elsif args.intersect?(["--help", "-h"])
-        show(usage)
       elsif args.empty?
         raise OptionParser::MissingArgument, SOURCE_DIR
       else
@@ -98,13 +99,31 @@ module Arpaka
     end
 
     def generate_without_name(args)
+      return help_without_name(args) { |frontend| generate(frontend, args) } if help?(args)
+
       if (directory = source_directory(args))
         generate(detect(directory), args)
-      elsif args.intersect?(["--help", "-h"])
-        show(usage)
       else
         generate(Plugins["ruby"], args, ruby: true)
       end
+    end
+
+    # Help is shown even when the other arguments are wrong, so it is looked for
+    # before they are parsed or used. Arguments after `--` are not options.
+    def help?(args)
+      args.take_while { |argument| argument != "--" }.intersect?(HELP)
+    end
+
+    # Yields the frontend of the source tree to show its help. Without a source
+    # tree that names one, shows the general usage.
+    def help_without_name(args)
+      begin
+        directory = source_directory(args)
+        frontend = detect(directory) if directory && !HELP.include?(directory)
+      rescue OptionParser::MissingArgument, Lrama::Ruby::Error, SystemCallError
+        frontend = nil
+      end
+      frontend ? yield(frontend) : show(usage)
     end
 
     # The options that are accepted depend on the frontend, so its source tree has
@@ -142,7 +161,10 @@ module Arpaka
         opts.on("--force", "Replace an existing output file") { force = true }
         opts.on("-h", "--help", "Show usage") { help = true }
       end
+      return show(parser) if help?(args)
+
       parser.parse!(args)
+      # OptionParser also accepts abbreviations of --help.
       return show(parser) if help
 
       reject_file_without_name("generate", args) if ruby && !args.empty?
@@ -167,6 +189,8 @@ module Arpaka
         opts.separator("Other options:")
         opts.on("-h", "--help", "Show usage") { help = true }
       end
+      return show(parser) if help?(args)
+
       parser.parse!(args)
       return show(parser) if help
 
@@ -214,6 +238,13 @@ module Arpaka
       raise OptionParser::InvalidArgument, "specify exactly one of FILE or #{SOURCE_DIR}"
     end
 
+    # A replaced output keeps its permissions. Through a symbolic link these are
+    # those of the target, which itself is not written. Other outputs are new
+    # files, for which the umask applies.
+    def output_mode(output)
+      File.file?(output) ? File.stat(output).mode & 0o777 : 0o666 & ~File.umask
+    end
+
     def write(output, force:)
       if !force && (File.exist?(output) || File.symlink?(output))
         raise Error, "Output already exists: #{output}; use --force to replace it"
@@ -223,7 +254,7 @@ module Arpaka
       Tempfile.create([".arpaka-", ".rb"], File.dirname(output)) do |file|
         file.write(source)
         file.flush
-        file.chmod(0o644)
+        file.chmod(output_mode(output))
         if force
           File.rename(file.path, output)
         else

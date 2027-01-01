@@ -167,7 +167,10 @@ The output directory must already exist. `--class-name` defaults to
 `RubyParser` and accepts a constant name or a namespace path such as
 `MyLibrary::RubyParser`; each component must be a valid Ruby constant name.
 Existing output files are preserved unless `--force` is supplied. A failed
-generation leaves the previous file intact. The output includes its source
+generation leaves the previous file intact. A new output file has the permissions
+that the umask allows, and `--force` keeps those of the file it replaces. A
+symbolic link given as the output is replaced by a file with the permissions of
+the link's target, and the target is not changed. The output includes its source
 profile, generator version and copyright/license notices.
 
 When only `parse.y` is available, Arpaka can generate the same parser without
