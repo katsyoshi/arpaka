@@ -4,6 +4,7 @@ require "test_helper"
 require_relative "../generated_frontend_helper"
 require_relative "../parameter_compatibility_helper"
 require_relative "../pattern_compatibility_helper"
+require_relative "../rubyvm_compatibility_helper"
 require_relative "../syntax_compatibility_helper"
 require "open3"
 require "rbconfig"
@@ -2177,6 +2178,58 @@ class ArpakaTest < Test::Unit::TestCase
     ["é = 1; é", "あ = 1; あ -1", "/(?<あ>x)/ =~ y; あ", "# encoding: binary\nÉ = 1; É"].each do |source|
       assert_equal(RubyVMCompatibility.rubyvm(source), RubyVMCompatibility.arpaka(GeneratedRubyFrontend, source), source)
     end
+  end
+
+  # The sources are given to the parser as they are, without interpolating them.
+  test "named captures of a match in an interpolation are local variables" do
+    [
+      %q("#{/(?<あ>x)/ =~ y; あ -1}"), %q("#{/(?<é>x)/ =~ y; é -1}"), %q("#{%r{(?<foo>x)} =~ y; foo -1}"),
+      %q("#{/(?'foo'x)/ =~ y; foo -1}"), %q("#{%r[(?<foo>x)] =~ y; foo -1}"), %q("#{/(?<é>x)/u =~ y; é -1}"),
+      %q("#{/(?<foo>x)/o =~ y; foo -1}"), %q("#{/(?x) (?<foo>x)/ =~ y; foo -1}"),
+      "# encoding: binary\n\"\#{/(?<é>x)/ =~ y; é -1}\"",
+      %q("#{/(?<a>x)(?<b>y)/ =~ z; a -1; b -1}"), %q("#{x && /(?<foo>x)/ =~ y; foo -1}"),
+      %q("#{z = /(?<foo>x)/ =~ y; foo -1}"), %q("#{not /(?<foo>x)/ =~ y; foo -1}"), %q("#{f /(?<foo>x)/ =~ y; foo -1}"),
+      %q("#{f(1, /(?<foo>x)/ =~ y, foo -1)}"), %q("#{[/(?<foo>x)/ =~ y, foo -1]}"), %q("#{(/(?<foo>x)/ =~ y); foo -1}"),
+      %q("#{x { |a| /(?<foo>x)/ =~ y; foo -1 }}"), %q("#{x do |a, b = 1| /(?<foo>x)/ =~ y; foo -1 end}"),
+      %q("#{/(?<foo>x)/ =~ y && foo -1}"), %q("#{/(?<foo>x)/ =~ y ? foo -1 : 0}"), %q("#{1 ? /(?<foo>x)/ =~ y : foo -1}"),
+      %q("#{if /(?<foo>x)/ =~ y then foo -1 end}"), %q("#{case /(?<foo>x)/ =~ y when foo -1 then 1 end}"),
+      %q("#{while /(?<foo>x)/ =~ y do foo -1 end}"), %q("#{foo -1 if /(?<foo>x)/ =~ y}"),
+      %q("#{/(?<foo>x)/ =~ y rescue foo -1}"), "\"\#{/(?<foo>x)/ =~\n# c\ny\nfoo -1}\"",
+      # The names are assigned after the right side.
+      %q("#{/(?<foo>x)/ =~ f(foo -1)}"), %q("#{/(?<foo>x)/ =~ f(y) + (foo -1)}"), %q("#{/(?<foo>x)/ =~ "#{foo -1}"}"),
+      %q("#{/(?<foo>x)/ =~ (/(?<bar>y)/ =~ z; bar -1); foo -1; bar -1}"),
+      # Other interpolations of the literal see the names.
+      %q("#{/(?<foo>x)/ =~ y}#{foo -1}"), %q(%W[#{/(?<foo>x)/ =~ y} #{foo -1}]), "<<A\n\#{/(?<foo>x)/ =~ y}\n\#{foo -1}\nA\n",
+      %q("#{"#{/(?<foo>x)/ =~ y; foo -1}"}"), %q(:"#{/(?<foo>x)/ =~ y; foo -1}"),
+      # Only a static literal that is the whole left side of `=~` assigns them.
+      %q("#{/(?<foo>x)/; foo -1}"), %q("#{/(?<foo>x)/ === y; foo -1}"), %q("#{y =~ /(?<foo>x)/; foo -1}"),
+      %q("#{x + /(?<foo>x)/ =~ y; foo -1}"), %q("#{a | /(?<foo>x)/ =~ y; foo -1}"), %q("#{a << /(?<foo>x)/ =~ y; foo -1}"),
+      %q("#{a > /(?<foo>x)/ =~ y; foo -1}"), %q("#{-/(?<foo>x)/ =~ y; foo -1}"), %q("#{/(?<foo>x)/.source =~ y; foo -1}"),
+      %q("#{/(?<foo>x)#{1}/ =~ y; foo -1}"), %q("#{/(?<foo>x)#{}/ =~ y; foo -1}"),
+      %q("#{/[(?<foo>x)]/ =~ y; foo -1}"), "\"\#{/\\(?<foo>x/ =~ y; foo -1}\"", %q("#{/(?<Foo>x)/ =~ y; Foo -1}")
+    ].each do |source|
+      assert_equal(RubyVMCompatibility.rubyvm(source), RubyVMCompatibility.arpaka(GeneratedRubyFrontend, source), source)
+    end
+  end
+
+  # RubyVM's tree of these has no captures, unlike the normalized tree of Arpaka,
+  # so only the reading of the name is checked.
+  test "a match of a regexp that only contains a named group assigns no name" do
+    [%q("#{(/(?<foo>x)/) =~ y; foo -1}"), %q("#{/(?<foo>x)#{"y"}/ =~ y; foo -1}"), %q("#{/# (?<foo>x)/x =~ y; foo -1}")].each do |source|
+      assert_valid(source)
+      part = GeneratedRubyFrontend.parse(source).statements.first.parts.first
+      assert_instance_of(AST::Call, part.last, source)
+    end
+  end
+
+  test "identifiers that are not ASCII are read without warnings" do
+    extend CapturedWarnings
+    sources = ["あ -1", "é -1", "a.é -1", "_1 -1", "_9 -1", "_10 -1", "_1é -1", "# encoding: binary\né -1"]
+    trees, errors = capture_warnings do
+      sources.map { |source| RubyVMCompatibility.arpaka(GeneratedRubyFrontend, source) }
+    end
+    assert_equal("", errors)
+    assert_equal(sources.map { |source| RubyVMCompatibility.rubyvm(source) }, trees)
   end
 
   test "class and module names are constants" do

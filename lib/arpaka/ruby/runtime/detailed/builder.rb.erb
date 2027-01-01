@@ -164,12 +164,23 @@ class Builder
   def declare_named_captures(regexp)
     return unless regexp.value.is_a?(String)
 
+    self.class.capture_names(regexp.value, regexp.options).each { |name| declare_local(name, regexp) }
+  end
+
+  # The local variables that a match of a static pattern assigns. The lexer needs
+  # them too, for interpolations.
+  def self.capture_names(pattern, options)
+    # Spares compiling a pattern that has no named group.
+    return [] unless pattern.b.include?("(?<") || pattern.b.include?("(?'")
+
     # The options also record the encoding, which the pattern need not have.
-    options = regexp.options & (Regexp::IGNORECASE | Regexp::EXTENDED | Regexp::MULTILINE)
-    names = Regexp.new(regexp.value, options).names
+    names = Regexp.new(pattern, options & (Regexp::IGNORECASE | Regexp::EXTENDED | Regexp::MULTILINE)).names
     # Names of local variables only, which need not be lower case, as in `(?<あ>.)`.
     # `_1` is kept, which `declare_local` rejects.
-    names.select { |name| NUMBERED_PARAMETERS.include?(name.to_sym) || local_name?(name) }.each { |name| declare_local(name.to_sym, regexp) }
+    names.map(&:to_sym).select { |name| NUMBERED_PARAMETERS.include?(name) || local_name?(name) }
+  rescue RegexpError
+    # `regexp` reports the error.
+    []
   end
 
   def operator(value)
@@ -527,11 +538,7 @@ class Builder
     options = metadata.fetch(:options, 0)
     encoding = metadata[:encoding]
     if pattern.is_a?(String)
-      pattern = pattern.dup.force_encoding(encoding || metadata[:source_encoding] || Encoding::UTF_8.name)
-      # `/é/n` keeps the bytes of a binary source.
-      if metadata[:source_encoding] == Encoding::BINARY.name && !pattern.ascii_only?
-        pattern.force_encoding(Encoding::BINARY)
-      end
+      pattern = self.class.regexp_pattern(pattern, metadata)
       # Escaped bytes make a regexp of a US-ASCII source binary.
       position = metadata[:position]
       binary = pattern.encoding == Encoding::US_ASCII && encoding.nil? && compile_regexp(pattern.b, options, position)
@@ -540,6 +547,16 @@ class Builder
       encoding = regexp.encoding.name
     end
     AST::RegexpLiteral.new(pattern, options, encoding, metadata.fetch(:once, false))
+  end
+
+  # The pattern of a static literal, in its encoding.
+  def self.regexp_pattern(source, metadata)
+    pattern = source.dup.force_encoding(metadata[:encoding] || metadata[:source_encoding] || Encoding::UTF_8.name)
+    # `/é/n` keeps the bytes of a binary source.
+    if metadata[:source_encoding] == Encoding::BINARY.name && !pattern.ascii_only?
+      pattern.force_encoding(Encoding::BINARY)
+    end
+    pattern
   end
 
   def compile_regexp(pattern, options, position)
@@ -918,6 +935,10 @@ class Builder
 
   # Whether a local variable can have the name. Ruby knows it for every encoding.
   def local_name?(name)
+    self.class.local_name?(name)
+  end
+
+  def self.local_name?(name)
     binding.local_variable_defined?(name)
     true
   rescue NameError

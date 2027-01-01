@@ -59,6 +59,11 @@ class LexicalContext
     @delimiter_stack.length
   end
 
+  # How many brackets, strings and keywords with an `end` are open.
+  def level_depth
+    @levels.length
+  end
+
   def push_delimiter(value)
     @delimiter_stack << value
   end
@@ -292,6 +297,30 @@ class Lexer
 
   RECEIVER_KEYWORDS = %i[keyword_self keyword_nil keyword_true keyword_false].freeze
 
+  # Tokens before a regexp literal that can be the whole left side of `=~`. It is
+  # only a part of that side after an operator that binds as tight or tighter,
+  # as in `x + /a/ =~ y`. A literal after a name is its command argument.
+  BEFORE_MATCH_OPERAND = [
+    nil, "\n", ";", "(", :tLPAREN, :tLPAREN_ARG, "[", :tLBRACK, "{", :tLBRACE, :tLBRACE_ARG, :tLAMBEG, ",",
+    "=", :tOP_ASGN, :tASSOC, :tLABEL, "?", ":", :tDOT2, :tDOT3, :tBDOT2, :tBDOT3, :tSTAR, :tDSTAR, :tAMPER,
+    :tANDOP, :tOROP, :keyword_and, :keyword_or, :keyword_not, :keyword_defined,
+    :modifier_if, :modifier_unless, :modifier_while, :modifier_until, :modifier_rescue,
+    :keyword_if, :keyword_unless, :keyword_elsif, :keyword_else, :keyword_while, :keyword_until,
+    :keyword_case, :keyword_when, :keyword_then, :keyword_begin, :keyword_ensure,
+    :keyword_do, :keyword_do_block, :keyword_do_cond, :keyword_do_LAMBDA,
+    :keyword_return, :keyword_break, :keyword_next,
+    :tIDENTIFIER, :tCONSTANT, :tFID, :keyword_super, :keyword_yield
+  ].freeze
+
+  # Tokens that end the right side of `=~`.
+  AFTER_MATCH_OPERAND = [
+    "\n", ";", ",", "?", ":", :tDOT2, :tDOT3, :tASSOC, :tANDOP, :tOROP, :keyword_and, :keyword_or,
+    :modifier_if, :modifier_unless, :modifier_while, :modifier_until, :modifier_rescue,
+    :keyword_then, :keyword_else, :keyword_elsif, :keyword_when, :keyword_in, :keyword_ensure, :keyword_do,
+    :keyword_do_cond
+  ].freeze
+  private_constant :BEFORE_MATCH_OPERAND, :AFTER_MATCH_OPERAND
+
   # Operators by their first byte. Longer ones come first, so that the first
   # match is the longest.
   OPERATORS = %w[... .. <=> === == != =~ !~ >= <= && || << >> ** => :: &. -> += -= *= /= %= **= <<= >>= &&= ||= |= &= ^=]
@@ -348,7 +377,17 @@ class Lexer
     @heredoc_resume = nil
     @class_superclass = false
     @local_variables = {}
+    # The named captures of matches in interpolations, which the interpolations
+    # of one literal share.
+    @capture_locals = {}
     @nested = false
+    # A static regexp literal that `=~` can follow, and the names that the
+    # matches assign once their right sides end.
+    @match_literal = nil
+    @pending_captures = []
+    # How deep the parameters of a block are, while they are read.
+    @block_parameters_depth = nil
+    @closed_block_parameters = false
     # Where comments and other ignored text end, by where they start.
     @ignored = {}
   end
@@ -479,6 +518,7 @@ class Lexer
     skip_space_and_comments
     return nil if eof?
 
+    @capture_locals = {} unless @nested
     start = @index
     value = case byte
     when 10
@@ -535,11 +575,51 @@ class Lexer
     @previous_previous = @previous
     @previous = known
     @previous_value = value
+    track_block_parameters
     @context.begin_expression = expression_begin_after(known)
     @context.lex_state = lexical_state_after(known)
     @context.command_start = command_start_after(known)
     update_block_context(known)
+    track_named_captures
     @context.remember_state(token)
+  end
+
+  # Tells the `|` that closes the parameters of a block from the operator.
+  def track_block_parameters
+    @closed_block_parameters = false
+    return unless @previous == "|"
+
+    if ["{", :tLBRACE_ARG, :keyword_do, :keyword_do_block].include?(@previous_previous)
+      @block_parameters_depth = @context.level_depth
+    elsif @block_parameters_depth == @context.level_depth
+      @block_parameters_depth = nil
+      @closed_block_parameters = true
+    end
+  end
+
+  # `/(?<name>.)/ =~ value` assigns to local variables after `value`. The parser
+  # declares them, but it sees an interpolation only when all of it has been read.
+  def track_named_captures
+    depth = @context.level_depth
+    if @previous == :tMATCH && @previous_previous == :tREGEXP_END && @match_literal
+      @pending_captures << [depth, Builder.capture_names(*@match_literal)]
+      @match_literal = nil
+    end
+    while (capture = @pending_captures.last) &&
+        (depth < capture.first || depth == capture.first && AFTER_MATCH_OPERAND.include?(@previous))
+      declare_pending_captures
+    end
+  end
+
+  def declare_pending_captures
+    @pending_captures.pop.last.each { |name| @capture_locals[name] = true }
+  end
+
+  # Called before the token of a regexp literal is remembered, so that `@previous`
+  # is the token before the literal.
+  def remember_match_literal(pattern, metadata)
+    operand = BEFORE_MATCH_OPERAND.include?(@previous) || @closed_block_parameters
+    @match_literal = operand && pattern ? [Builder.regexp_pattern(pattern, metadata), metadata.fetch(:options)] : nil
   end
 
   # Whether the token is the name in a symbol, or a name after `alias` or
@@ -1475,13 +1555,10 @@ class Lexer
       elsif value == 47
         advance
         metadata = read_regexp_options(position)
-        result.scan(/\(\?<((?:[a-z_]|[^\x00-\x7F])(?:\w|[^\x00-\x7F])*)>/) do
-          name = Regexp.last_match(1)
-          @local_variables[name.to_sym] = true unless Lexer.constant_name?(name)
-        end
         result.force_encoding(@source_encoding)
         tokens << [:tSTRING_CONTENT, result] unless result.empty?
         force_regexp_encoding(tokens, metadata, start)
+        remember_match_literal(interpolated ? nil : result, metadata)
         return [interpolated ? tokens : result, metadata]
       elsif crlf?
         result << source_character
@@ -1604,6 +1681,8 @@ class Lexer
     if kind == 114
       regexp_metadata = read_regexp_options(position)
       force_regexp_encoding(content, regexp_metadata, start)
+      static = content.all? { |name, _| name == :tSTRING_CONTENT }
+      remember_match_literal(static ? content.map { |_, value| value }.join : nil, regexp_metadata)
     end
     token = { 113 => :tSTRING_BEG, 81 => :tSTRING_BEG, 87 => :tWORDS_BEG, 119 => :tWORDS_BEG,
               73 => :tSYMBOLS_BEG, 105 => :tSYMBOLS_BEG, 114 => :tREGEXP_BEG,
@@ -1741,11 +1820,12 @@ class Lexer
   def nested_lexer
     lexer = self.class.new("", filename: @filename, track_offsets: @track_offsets, fragment: true)
     lexer.context.local_scope = @context.local_scope
-    lexer.send(:nest, @source, @source_encoding, position, @nested ? @local_variables : {}, @ignored)
+    lexer.send(:nest, @source, @source_encoding, position, @nested ? @local_variables : {}, @capture_locals, @ignored)
     lexer
   end
 
-  def nest(source, encoding, position, local_variables, ignored)
+  def nest(source, encoding, position, local_variables, capture_locals, ignored)
+    @capture_locals = capture_locals
     @ignored = ignored
     @source = source
     self.source_encoding = encoding
@@ -1769,7 +1849,10 @@ class Lexer
       if ["{", :tLBRACE, :tLBRACE_ARG, :tLAMBEG].include?(name)
         depth += 1
       elsif name == "}"
-        return tokens if depth.zero?
+        if depth.zero?
+          declare_pending_captures until @pending_captures.empty?
+          return tokens
+        end
 
         depth -= 1
       end
@@ -2135,16 +2218,16 @@ class Lexer
     return [:tCONSTANT, :tFID, :keyword_super, :keyword_yield].include?(@previous) unless @previous == :tIDENTIFIER
 
     # As in Ruby, `_1 -1` subtracts from `_1`, also outside a block.
-    !@previous_value.to_s.match?(/\A_[1-9]\z/n) && !local_variable?(@previous_value)
+    !@previous_value.to_s.match?(/\A_[1-9]\z/) && !local_variable?(@previous_value)
   end
 
   # The parser knows the local variables, but an interpolation is read at once
   # before the parser sees its assignments.
   def local_variable?(name)
     scope = @context.local_scope
-    return @local_variables.key?(name) if scope.nil?
+    return scope.local?(name) if scope && !@nested
 
-    scope.local?(name) || (@nested && @local_variables.key?(name))
+    scope&.local?(name) || @local_variables.key?(name) || @capture_locals.key?(name)
   end
 
   # An operator that touches only its operand, as in `foo *bar`.
