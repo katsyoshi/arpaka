@@ -83,6 +83,74 @@ class PluginsTest < Test::Unit::TestCase
     end
   end
 
+  def with_umask(mask)
+    original = File.umask(mask)
+    begin
+      yield
+    ensure
+      File.umask(original)
+    end
+  end
+
+  def mode(file)
+    File.stat(file).mode & 0o7777
+  end
+
+  def generate_calculator(output, *options)
+    status, _, err = run_cli("custom", "generate", CALCULATOR, "--output", output, *options)
+    assert_equal([0, ""], [status, err])
+  end
+
+  test "a new output file follows the umask" do
+    {0o022 => 0o644, 0o077 => 0o600, 0o002 => 0o664, 0o000 => 0o666}.each do |mask, expected|
+      [[], ["--force"]].each do |options|
+        output = path("output-#{mask}-#{options.length}.rb")
+        with_umask(mask) { generate_calculator(output, *options) }
+        assert_equal(expected, mode(output), "umask #{format("%03o", mask)} #{options}")
+      end
+    end
+  end
+
+  test "a replaced output file keeps its permissions" do
+    [0o600, 0o640, 0o755, 0o400, 0o666].each do |permissions|
+      output = path("output-#{permissions}.rb", "old\n")
+      File.chmod(permissions, output)
+      with_umask(0o077) { generate_calculator(output, "--force") }
+      assert_equal(permissions, mode(output), format("%03o", permissions))
+      assert_include(File.read(output), "class Parser")
+    end
+  end
+
+  test "a symbolic link as the output is replaced and its target is not changed" do
+    target = path("target.rb", "kept\n")
+    File.chmod(0o600, target)
+    output = path("output.rb")
+    File.symlink(target, output)
+    assert_cli_error(/Output already exists/, "custom", "generate", CALCULATOR, "--output", output)
+    assert_true(File.symlink?(output))
+
+    with_umask(0o022) { generate_calculator(output, "--force") }
+    assert_false(File.symlink?(output))
+    assert_equal(0o600, mode(output))
+    assert_include(File.read(output), "class Parser")
+    assert_equal(["kept\n", 0o600], [File.read(target), mode(target)])
+  end
+
+  test "a symbolic link without a target file is replaced by a new file" do
+    directory = path("directory")
+    Dir.mkdir(directory, 0o700)
+    {"dangling.rb" => path("missing.rb"), "loop.rb" => path("loop.rb"), "to-directory.rb" => directory}.each do |name, target|
+      output = path(name)
+      File.symlink(target, output)
+      with_umask(0o027) { generate_calculator(output, "--force") }
+      assert_false(File.symlink?(output), name)
+      assert_equal(0o640, mode(output), name)
+    end
+    assert_false(File.exist?(path("missing.rb")))
+    assert_equal(0o700, mode(directory))
+    assert_empty(Dir.children(directory))
+  end
+
   test "checking the generated code does not run it" do
     marker = path("marker")
     code = "File.write(#{marker.dump}, \"\")"

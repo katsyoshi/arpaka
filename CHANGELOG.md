@@ -12,6 +12,8 @@
   no longer with that of the development revision.
 - `arpaka generate --ruby-source`, `arpaka generate --parse-y` and
   `arpaka sample generate` still work and will be removed in Arpaka 3.0.
+- Generated files now have the permissions that the umask allows, and `--force`
+  keeps those of the file it replaces. Generated files had the mode 0644 before.
 - Errors in a grammar are now reported with their position instead of a backtrace.
   `Lrama::Ruby.generate`, `Arpaka.generate` and the `compile` methods raise
   `Lrama::Ruby::Error` or its subclass `Arpaka::Error` for them.

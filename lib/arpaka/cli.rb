@@ -214,6 +214,13 @@ module Arpaka
       raise OptionParser::InvalidArgument, "specify exactly one of FILE or #{SOURCE_DIR}"
     end
 
+    # A replaced output keeps its permissions. Through a symbolic link these are
+    # those of the target, which itself is not written. Other outputs are new
+    # files, for which the umask applies.
+    def output_mode(output)
+      File.file?(output) ? File.stat(output).mode & 0o777 : 0o666 & ~File.umask
+    end
+
     def write(output, force:)
       if !force && (File.exist?(output) || File.symlink?(output))
         raise Error, "Output already exists: #{output}; use --force to replace it"
@@ -223,7 +230,7 @@ module Arpaka
       Tempfile.create([".arpaka-", ".rb"], File.dirname(output)) do |file|
         file.write(source)
         file.flush
-        file.chmod(0o644)
+        file.chmod(output_mode(output))
         if force
           File.rename(file.path, output)
         else
