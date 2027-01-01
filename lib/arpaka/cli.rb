@@ -29,7 +29,7 @@ module Arpaka
       elsif name == "check"
         check_without_name(args)
       elsif name == "sample"
-        # The name of the custom frontend before Arpaka 2.3.
+        # `sample` names the custom frontend.
         run_named(Plugins["custom"].with(class_name: "SampleParser", checks: []), args, sample: true)
       elsif Plugins[name]
         run_named(Plugins[name], args)
@@ -43,7 +43,13 @@ module Arpaka
 
     def usage
       <<~TEXT
-        Usage: arpaka FRONTEND generate FILE --output FILE [options]
+        Usage: arpaka generate --ruby-source DIR --output FILE [options]
+               arpaka generate --parse-y FILE --output FILE [options]
+               arpaka sample generate -y FILE --output FILE [options]
+
+        Experimental commands and options, planned to become official in Arpaka 3.0.
+        They may change until then:
+               arpaka FRONTEND generate FILE --output FILE [options]
                arpaka [FRONTEND] generate --source-dir DIR --output FILE [options]
                arpaka FRONTEND check FILE [options]
                arpaka [FRONTEND] check --source-dir DIR [options]
@@ -51,12 +57,7 @@ module Arpaka
         Frontends: #{Plugins.names.join(", ")}
         Run `arpaka FRONTEND generate --help` or `arpaka FRONTEND check --help` for the
         options of a frontend.
-        Without a frontend, the source tree decides which one is used.
-
-        Older forms, kept until Arpaka 3.0:
-            arpaka generate --ruby-source DIR    same as arpaka ruby generate --source-dir DIR
-            arpaka generate --parse-y FILE       same as arpaka ruby generate FILE
-            arpaka sample generate -y FILE       same as arpaka custom generate FILE
+        Without a frontend, the source tree of --source-dir decides which one is used.
       TEXT
     end
 
@@ -137,7 +138,8 @@ module Arpaka
       directory || raise(OptionParser::MissingArgument, SOURCE_DIR)
     end
 
-    # `ruby` and `sample` accept the forms from before Arpaka 2.3.
+    # `ruby:` and `sample:` add the options of `arpaka generate` and `arpaka sample
+    # generate`.
     def generate(frontend, args, ruby: false, sample: false)
       arguments = { class_name: frontend.class_name }
       output = nil

@@ -164,7 +164,7 @@ class PluginsTest < Test::Unit::TestCase
       ["--source-dir", missing, "--unknown"], ["--unknown"]
     ]
     %w[generate check].each do |command|
-      general = /\AUsage: arpaka FRONTEND generate FILE/
+      general = /\AUsage: arpaka generate --ruby-source DIR/
       named = /\AUsage: arpaka ruby #{command} /
       %w[--help -h].each do |help|
         [*wrong, ["--source-dir"]].each do |args|
@@ -176,7 +176,7 @@ class PluginsTest < Test::Unit::TestCase
         assert_help(named, "ruby", command, help, "--source-dir")
       end
     end
-    assert_help(/\AUsage: arpaka FRONTEND generate FILE/, "generate", "--ruby-source", missing, "--help")
+    assert_help(/\AUsage: arpaka generate --ruby-source DIR/, "generate", "--ruby-source", missing, "--help")
     assert_help(/\AUsage: arpaka custom generate /, "custom", "generate", "--output", "--help")
     assert_false(File.exist?(path("--help")))
   end
@@ -252,6 +252,23 @@ class PluginsTest < Test::Unit::TestCase
       assert_include(run_cli(*args)[1], "--ast-type")
     end
     assert_not_include(run_cli("custom", "generate", "--help")[1], "--ast-type")
+  end
+
+  test "help marks the frontend commands, check and --source-dir as experimental" do
+    status, out, = run_cli("--help")
+    assert_equal(0, status)
+    usual, experimental = out.split("Experimental commands and options", 2)
+    assert_not_nil(experimental, out)
+    ["generate --ruby-source DIR", "generate --parse-y FILE", "sample generate -y FILE"].each do |form|
+      assert_include(usual, "arpaka #{form}")
+    end
+    ["FRONTEND", "check", "--source-dir"].each { |word| assert_not_include(usual, word) }
+    ["FRONTEND generate FILE", "[FRONTEND] generate --source-dir DIR",
+      "FRONTEND check FILE", "[FRONTEND] check --source-dir DIR"].each do |form|
+      assert_include(experimental, "arpaka #{form}")
+    end
+    assert_include(experimental, "planned to become official in Arpaka 3.0.")
+    assert_include(experimental, "They may change until then")
   end
 
   test "a frontend outside Arpaka is isolated and found by its source tree" do
