@@ -85,16 +85,32 @@ class RegexpPropertyTest < Test::Unit::TestCase
       "#{opening}#{atoms.join}#{"\#{x}" if interpolated}#{closing}#{(options - %w[n e s]).join}"
     end
     assert_property("regexp once", literals, render: render) do |source|
-      compare_source(source) do |_, tree|
-        literal = tree.statements.last
-        expected = source.match?(/[\/}>][a-z]*o[a-z]*\z/)
-        once = literal.once
-        unless once == expected
-          raise PropertyTesting::Failure.new("wrong once", expected: expected.to_s, actual: once.to_s)
-        end
+      check_once(source)
+    end
+  end
+
+  test "an interpolated literal with o is parsed once by each parser" do
+    parses = 0
+    counting = Module.new do
+      [:Error, :ParseError, :LexerError].each { |name| const_set(name, GeneratedRubyFrontend.const_get(name)) }
+      define_singleton_method(:parse) do |source|
+        parses += 1
+        GeneratedRubyFrontend.parse(source)
       end
-      compare_values(source) if source.include?("\#{x}")
-      :accepted
+    end
+    assert_equal(:accepted, check_once("/a\#{x}/o", frontend: counting))
+    assert_equal(1, parses)
+  end
+
+  def check_once(source, frontend: GeneratedRubyFrontend)
+    compare_source(source, frontend: frontend) do |reference, tree|
+      literal = tree.statements.last
+      expected = source.match?(/[\/}>][a-z]*o[a-z]*\z/)
+      once = literal.once
+      unless once == expected
+        raise PropertyTesting::Failure.new("wrong once", expected: expected.to_s, actual: once.to_s)
+      end
+      compare_trees(reference, tree) if source.include?("\#{x}")
     end
   end
 end
