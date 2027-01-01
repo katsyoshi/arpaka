@@ -2212,6 +2212,156 @@ class ArpakaTest < Test::Unit::TestCase
     assert_name_error(/\A`x` is not a local variable\z/, "1 => ^x")
   end
 
+  test "invalid static regexps are syntax errors with a reason and a position" do
+    {
+      "/(/" => ["1:0", 0, 3], "/a{2,1}/" => ["1:0", 0, 8], "%r{(}i" => ["1:0", 0, 6], "/\\xff/" => ["1:0", 0, 6],
+      "a = 1\nb = [2, /(/]" => ["2:8", 14, 17], "foo(/a/, /a{2,1}/i)" => ["1:9", 9, 18], "%r{a\n(}" => ["1:0", 0, 7],
+      "\"\#{/(/}\"" => ["1:3", 3, 6], "/(/ =~ a" => ["1:0", 0, 3]
+    }.each do |source, (position, start_offset, end_offset)|
+      reason = assert_raise(SyntaxError, source) { RubyVMReference.parse(source) }.message
+      error = assert_raise(GeneratedRubyFrontend::ParseError, source) do
+        GeneratedRubyFrontend.parse(source, filename: "a.rb")
+      end
+      assert_match(/\Aa\.rb:#{position}: (end pattern with|upper is smaller|invalid multibyte)/, error.message, source)
+      assert_include(reason, error.message[/(?:end|upper|invalid) .*?(?=:)/], source)
+      assert_nil(error.state)
+      assert_nil(error.location)
+
+      located = assert_raise(GeneratedRubyFrontend::ParseError, source) do
+        GeneratedRubyFrontend.parse_with_locations(source, filename: "a.rb")
+      end
+      assert_equal(error.message, located.message)
+      assert_equal([start_offset, end_offset], [located.location.start_offset, located.location.end_offset], source)
+    end
+    # Ruby compiles these when they are evaluated.
+    ["/\#{a}(/", "/(\#{a}/", "/a{1,2}/"].each do |source|
+      assert_nothing_raised(source) { GeneratedRubyFrontend.parse(source) }
+    end
+  end
+
+  test "unknown regexp options are rejected" do
+    {
+      "/a/z" => "1:3: unknown regexp option - z", "/a/iz" => "1:4: unknown regexp option - z",
+      "%r(a)xyz" => "1:6: unknown regexp options - yz", "/a/I" => "1:3: unknown regexp option - I",
+      "b\n/\#{a}/mq" => "2:7: unknown regexp option - q"
+    }.each do |source, message|
+      assert_raise(SyntaxError, source) { RubyVMReference.parse(source) }
+      error = assert_raise(GeneratedRubyFrontend::LexerError, source) { GeneratedRubyFrontend.parse(source, filename: "a.rb") }
+      assert_equal("a.rb:#{message}", error.message)
+    end
+    options = {"imx" => 7, "o" => 0, "n" => 32, "u" => 16, "e" => 16, "s" => 16, "iimmxx" => 7, "" => 0}
+    options.to_a.product(["/a/", "%r{a}"]) do |(names, value), literal|
+      regexp = GeneratedRubyFrontend.parse(literal + names).statements.first
+      assert_equal([value, names.include?("o")], [regexp.options, regexp.once], literal + names)
+    end
+    assert_nothing_raised { GeneratedRubyFrontend.parse("/a/ if b; /a/.c") }
+  end
+
+  PATTERNS = ["a", "_a", "[a, a]", "[_a, _a]", "[a, *a]", "[*, a, *a]", "[a, [b, {c: a}]]", "[a, b, *c, d]",
+    "{a:, a:}", "{_a:, _a:}", "{a: 1, a: 2}", "{a: 1, \"a\": 2}", "{a: b, b:}", "{a: {a: 1}, b: {a: 2}}", "{a:, **b}",
+    "{A:}", "{a?:}", "{\"a b\":}", "{\"a\":}", "{あ:}", "{É:}", "{\"\u0661\":}", "{\"\uFF11\":}", "{\"\u01C5\":}", "{\"1\":}", "{nil:}", "{\"\#{x}\": 1}", "{\"\#{x}\":}",
+    "X(a, a)", "X[a:, b: a]", "1 => a", "[1 => a, a]", "1 | 2 => a", "a | 1", "1 | a", "_a | _b", "[a] | 1", "[*a] | 1",
+    "[*, a, *] | 1", "{a:} | 1", "{a: 1 | b}", "{**_a} | 1", "X(a) | 1", "X(1) | X(_) | nil", "(1 => a) | 2",
+    "[1 | 2, a]", "[_a, 1 | 2]", "1 | [2 | 3, a]", "{a: 1 | 2, b:}", "[a, ^(1 in a)]", "^(x) | 1",
+    "[a, ^(1 in b), b]", "[a, -> { 1 in 2 | 3 }]", "^(case 2; in a; a; end) | 2"].freeze
+
+  test "variables and keys in patterns are checked" do
+    sources = ["1 => %s", "1 in %s", "case 1; in %s; end", "case 1; in %s if a; end", "case 1; in a; in %s; end",
+      "a = 1; 1 => %s"].product(PATTERNS).map { |use, pattern| format(use, pattern) } +
+      ["case 1; in a, a; end", "case 1; in a:, a:; end", "case 1; in a, *b, c if (1 in a); end",
+        "case 1; in a if (1 in 2 | 3); end", "1 in a and 1 in a", "a = 1; case 1; in [a, ^a]; end",
+        "a = 1; case 1; in ^a | 1; end"]
+    valid, invalid = sources.partition { |source| valid_ruby?(source) }
+    assert_operator(valid.length, :>, 100)
+    assert_operator(invalid.length, :>, 100)
+    assert_empty(valid.reject { |source| accepted?(source) })
+    assert_empty(invalid.select { |source| accepted?(source) })
+    {
+      "1 => [a, a]" => "`a` is assigned twice in a pattern", "1 => {a: 1, a: 2}" => "`a` is a repeated key of a pattern",
+      "1 => {A:}" => "`A` is not a valid name of a local variable",
+      "1 => {\"\#{x}\":}" => "a key of a pattern cannot be interpolated",
+      "case 1; in 1 | b; end" => "`b` is assigned in an alternative pattern"
+    }.each { |source, message| assert_name_error(/\A#{Regexp.escape(message)}\z/, source) }
+  end
+
+  test "keys of patterns are checked in the encoding of the source" do
+    keys = %w[é É あ Ａ × ١ ǅ].map { |name| "{\"#{name}\":}" }
+    labels = ["{あ:}", "{É:}", "{Ａ:}", "{\"あ\":, あ: 1}", "[é, é]"]
+    sources = %w[utf-8 binary].product(keys + labels).map { |encoding, pattern| "# encoding: #{encoding}\n1 => #{pattern}" }
+    valid, invalid = sources.partition { |source| valid_ruby?(source) }
+    assert_operator(valid.length, :>, 5)
+    assert_operator(invalid.length, :>, 5)
+    assert_empty(valid.reject { |source| accepted?(source) })
+    assert_empty(invalid.select { |source| accepted?(source) })
+  end
+
+  # Ruby 4.1 decides the opposite for both.
+  test "variables in patterns are checked as in Ruby 4.0" do
+    error = assert_raise(GeneratedRubyFrontend::ParseError) { GeneratedRubyFrontend.parse("case 1; in [a, 1 | 2]; end") }
+    assert_equal("an alternative pattern is not allowed after an assignment to a variable", error.message)
+    assert_nothing_raised { GeneratedRubyFrontend.parse("1 => {a:, **a}") }
+  end
+
+  # The parser of Ruby accepts it, but its compiler does not.
+  test "keyword rest variables in alternative patterns are rejected" do
+    source = "case 1; in {**a} | 1; end"
+    assert_raise(SyntaxError) { RubyVM::InstructionSequence.compile_parsey(source) }
+    error = assert_raise(GeneratedRubyFrontend::ParseError) { GeneratedRubyFrontend.parse(source) }
+    assert_equal("`a` is assigned in an alternative pattern", error.message)
+  end
+
+  test "errors in patterns have the location of the variable or key" do
+    {"1 => [a, *a]" => [10, 11], "1 => {a: 1, a: 2}" => [12, 14], "1 in [[b], a] | 2" => [7, 8]}.each do |source, range|
+      error = assert_raise(GeneratedRubyFrontend::ParseError, source) { GeneratedRubyFrontend.parse_with_locations(source) }
+      assert_equal(range, [error.location.start_offset, error.location.end_offset], source)
+    end
+  end
+
+  test "yield takes no block" do
+    ["yield 1 do end", "yield 1 do |a| end", "yield a do end", "yield a 1 do end", "yield 1 do end.b", "a = yield 1 do end",
+      "return yield 1 do end", "yield [1].each do end"].each do |call|
+      assert_name_error(/\Aa block is not allowed for `yield`\z/, "def m; #{call}; end")
+    end
+    ["yield(1)", "yield 1", "yield", "yield(a { })", "yield a { }", "yield(a do end)", "yield (a do end)", "yield [a { }]",
+      "yield(a) + b { }", "return a 1 do end", "a.yield 1 do end", "a.yield(1) { }", "a { yield 1 }"].each do |call|
+      source = "def m; #{call}; end"
+      assert(valid_ruby?(source), source)
+      assert_nothing_raised(source) { GeneratedRubyFrontend.parse(source) }
+    end
+  end
+
+  test "safe navigation is not allowed in a multiple assignment" do
+    ["a&.b, c = 1, 2", "c, a&.b = 1, 2", "a&.b, = 1", "*a&.b = 1", "c, *a&.b, d = 1", "(a&.b, c), d = 1", "a&.B, c = 1, 2",
+      "for a&.b, c in d do end"].each do |source|
+      assert_name_error(/\A`&\.` is not allowed in a multiple assignment\z/, source)
+    end
+    ["a&.b = 1", "a&.b = 1, 2", "a&.b += 1", "a&.B ||= 1", "a.b, c = 1, 2", "a::b, c = 1, 2", "a&.b.c, d = 1, 2",
+      "a&.b[1], c = 1, 2", "a, b = c&.d, 1", "for a&.b in c do end", "begin; rescue => a&.b; end"].each do |source|
+      assert(valid_ruby?(source), source)
+      assert_nothing_raised(source) { GeneratedRubyFrontend.parse(source) }
+    end
+  end
+
+  test "constants are not assigned in methods" do
+    scopes = ["%s", "class X; %s; end", "module X; %s; end", "class << self; %s; end", "a { %s }", "def f; %s; end",
+      "def self.f; %s; end", "def f; a { %s }; end", "def f; -> { %s }; end", "def f; \"\#{%s}\"; end",
+      "def f; class << self; %s; end; end", "def f; a { class << self; %s; end }; end",
+      "def f; class << self; end; %s; end", "def f; class << self; def g; %s; end; end; end", "def f; def g; end; %s; end",
+      "def f; end; %s", "def f(a = (%s)); end", "def f = (%s)", "def f; class << (%s); end; end"]
+    assignments = ["A = 1", "A::B = 1", "::A = 1", "a::B = 1", "A ||= 1", "A += 1", "A::B ||= 1", "::A += 1", "A = a 1",
+      "(A, b = 1)", "(b, *A = 1)", "(b, A::C = 1)", "(b, (::C, d) = 1)", "for A in b do end",
+      "begin; rescue => A; end", "begin; rescue => A::B; end", "A", "A::B", "::A", "a::b = 1", "a.B = 1", "a.B += 1",
+      "A.b = 1", "A[1] = 1", "@a = 1", "A == 1", "a(A: 1)"]
+    sources = scopes.product(assignments).map { |scope, assignment| format(scope, assignment) }
+    sources += ["def (A = 1).f; end", "def f; def (A = 1).g; end; end"]
+    valid, invalid = sources.partition { |source| valid_ruby?(source) }
+    assert_operator(valid.length, :>, 200)
+    assert_operator(invalid.length, :>, 150)
+    assert_empty(valid.reject { |source| accepted?(source) })
+    assert_empty(invalid.select { |source| accepted?(source) })
+    assert_name_error(/\Adynamic constant assignment\z/, "def f; A::B = 1; end")
+  end
+
   test "forwarding errors name the reason" do
     {
       "f(...)" => "no `...` parameter", "def f(...); def h; g(...); end; end" => "no `...` parameter",

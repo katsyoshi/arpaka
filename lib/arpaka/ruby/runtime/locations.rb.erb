@@ -59,9 +59,11 @@ class LocationIndex
     location(*offsets.take(2)) if offsets
   end
 
-  # The last symbol of the rule whose action is running.
+  # The last symbol of the rule whose action is running. The first token of a
+  # regexp has the range of the whole literal, and the others have none.
   def symbol_location
-    location(*@stack.last.take(2)) if @stack.last
+    offsets = @stack.reverse_each.find(&:itself)
+    location(*offsets.take(2)) if offsets
   end
 
   def node_location(node)

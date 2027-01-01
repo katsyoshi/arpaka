@@ -275,7 +275,8 @@ class Lexer
   }.freeze
 
   REGEXP_DELIMITERS_WITH_MEANING = "$*+.?^|)]}>".bytes.freeze
-  private_constant :REGEXP_DELIMITERS_WITH_MEANING
+  REGEXP_OPTIONS = "imxonesu".bytes.freeze
+  private_constant :REGEXP_DELIMITERS_WITH_MEANING, :REGEXP_OPTIONS
 
   RECEIVER_KEYWORDS = %i[keyword_self keyword_nil keyword_true keyword_false].freeze
 
@@ -428,7 +429,11 @@ class Lexer
   end
 
   def fail!(message, index = @index, line = @line, column = @column)
-    raise Error, "#{@filename}:#{line}:#{column}: #{message}"
+    raise Error, "#{source_position(line, column)}: #{message}"
+  end
+
+  def source_position(line = @line, column = @column)
+    "#{@filename}:#{line}:#{column}"
   end
 
   def next_token
@@ -1387,8 +1392,9 @@ class Lexer
 
   def regexp_or_operator(start)
     if @context.begin_expression || spaced_argument?(start) && byte(1) != 61
+      position = source_position
       advance
-      value, metadata = read_regexp(start)
+      value, metadata = read_regexp(start, position)
       content = value.is_a?(Array) ? value : [[:tSTRING_CONTENT, value]]
       @pending = content + [[:tREGEXP_END, metadata]]
       return [:tREGEXP_BEG, nil]
@@ -1396,7 +1402,7 @@ class Lexer
     operator_or_punctuation(start)
   end
 
-  def read_regexp(start)
+  def read_regexp(start, position)
     result = +""
     tokens = []
     interpolated = false
@@ -1437,7 +1443,7 @@ class Lexer
         tokens.concat(shorthand_interpolation_tokens(start, length))
       elsif value == 47 && !in_class
         advance
-        metadata = read_regexp_options
+        metadata = read_regexp_options(position)
         result.scan(/\(\?<([A-Za-z_][A-Za-z0-9_]*)>/) do
           @local_variables[Regexp.last_match(1).to_sym] = true
         end
@@ -1483,11 +1489,22 @@ class Lexer
     end
   end
 
-  def read_regexp_options
+  # `position` is the start of the literal, for errors in the pattern.
+  def read_regexp_options(position)
     modifiers = +""
-    while byte && byte.between?(97, 122)
-      modifiers << byte.chr
+    unknown = +""
+    unknown_column = nil
+    while byte && (byte.between?(97, 122) || byte.between?(65, 90))
+      if REGEXP_OPTIONS.include?(byte)
+        modifiers << byte.chr
+      else
+        unknown_column ||= @column
+        unknown << byte.chr
+      end
       advance
+    end
+    unless unknown.empty?
+      fail!("unknown regexp option#{"s" if unknown.length > 1} - #{unknown}", @index, @line, unknown_column)
     end
     options = 0
     options |= 1 if modifiers.include?("i")
@@ -1501,11 +1518,12 @@ class Lexer
     end
     options |= encoding == "US-ASCII" ? 32 : 16 if encoding
     { options: options, encoding: encoding, source_encoding: @source_encoding,
-      once: modifiers.include?("o") }.freeze
+      once: modifiers.include?("o"), position: position }.freeze
   end
 
   def percent_token(start)
     return operator_or_punctuation(start) unless @context.begin_expression || spaced_argument?(start) && byte(1) != 61
+    position = source_position
     advance
     kind = byte
     if [113, 81, 119, 87, 105, 73, 114, 115, 120, 88].include?(kind)
@@ -1528,7 +1546,7 @@ class Lexer
       read_delimited(closing, start, mode: :percent_q, delimiters: [closing, delimiter])
     end
     if kind == 114
-      regexp_metadata = read_regexp_options
+      regexp_metadata = read_regexp_options(position)
       force_regexp_encoding(content, regexp_metadata)
     end
     token = { 113 => :tSTRING_BEG, 81 => :tSTRING_BEG, 87 => :tWORDS_BEG, 119 => :tWORDS_BEG,

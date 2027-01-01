@@ -199,11 +199,12 @@ Generated frontends raise these generated error classes:
 
 - `MyRubyParser::ParseError` for syntax errors; it exposes `token` and `state`.
   `state` is nil when the grammar accepts the code but Ruby does not, as in
-  `->() { it }`.
+  `->() { it }` and `/(/`. The message for an invalid regexp has its position even
+  without `parse_with_locations`.
 - `MyRubyParser::UnsupportedSyntax` for an upstream grammar rule that is not
   mapped; it exposes `rule` and `upstream line` information.
 - `MyRubyParser::LexerError` for lexer failures; it includes filename, line,
-  and byte-column information.
+  and byte-column information. An unknown regexp option, as in `/a/z`, is one.
 - All of these inherit from `MyRubyParser::Error`.
 
 The former `Arpaka.parse`, `Arpaka.parse_source`, and `Lrama::Ruby.parse`
@@ -284,7 +285,8 @@ language equivalence.
 Important limitations include:
 
 - The frontend accepts some source that Ruby rejects, such as `yield` outside a
-  method or `return key: value`. It does not check a program for errors.
+  method or `return key: value`. It checks a program only for some
+  of the errors that Ruby reports.
 - A syntax error stops the parser. There is no error recovery.
 - Unsupported upstream grammar rules raise `UnsupportedSyntax`.
 - Ruby grammar revisions other than the pinned source profile are not
