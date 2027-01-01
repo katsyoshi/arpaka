@@ -151,6 +151,51 @@ class PluginsTest < Test::Unit::TestCase
     assert_empty(Dir.children(directory))
   end
 
+  def assert_help(usage, *args)
+    status, out, err = run_cli(*args)
+    assert_equal([0, ""], [status, err], args.join(" "))
+    assert_match(usage, out, args.join(" "))
+  end
+
+  test "help is shown even when the source tree or other arguments are wrong" do
+    missing = path("missing")
+    wrong = [
+      ["--source-dir", missing], ["--source-dir=#{missing}"], ["--source-dir", @directory], ["--source-dir="],
+      ["--source-dir", missing, "--unknown"], ["--unknown"]
+    ]
+    %w[generate check].each do |command|
+      general = /\AUsage: arpaka FRONTEND generate FILE/
+      named = /\AUsage: arpaka ruby #{command} /
+      %w[--help -h].each do |help|
+        [*wrong, ["--source-dir"]].each do |args|
+          assert_help(general, command, *args, help)
+          assert_help(general, command, help, *args)
+        end
+        wrong.each { |args| assert_help(named, "ruby", command, *args, help) }
+        assert_help(named, "ruby", command, "--source-dir", help)
+        assert_help(named, "ruby", command, help, "--source-dir")
+      end
+    end
+    assert_help(/\AUsage: arpaka FRONTEND generate FILE/, "generate", "--ruby-source", missing, "--help")
+    assert_help(/\AUsage: arpaka custom generate /, "custom", "generate", "--output", "--help")
+    assert_false(File.exist?(path("--help")))
+  end
+
+  test "help of an existing source tree is that of its frontend" do
+    %w[generate check].each do |command|
+      [["--source-dir", RUBY_TREE], ["--source-dir=#{RUBY_TREE}"]].each do |args|
+        %w[--help -h --hel].each do |help|
+          assert_help(/\AUsing the ruby frontend\nUsage: arpaka ruby #{command} /, command, *args, help)
+        end
+      end
+    end
+  end
+
+  test "an argument after -- does not ask for help" do
+    assert_cli_error(/--output/, "custom", "generate", "--", "--help")
+    assert_cli_error(/name the frontend of the file/, "check", "--", "-h")
+  end
+
   test "checking the generated code does not run it" do
     marker = path("marker")
     code = "File.write(#{marker.dump}, \"\")"
