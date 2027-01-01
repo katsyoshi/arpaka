@@ -10,6 +10,8 @@ require_relative "test_helper"
 require_relative "generated_frontend_helper"
 require_relative "rubyvm_reference_helper"
 require_relative "../benchmark/compatibility"
+require_relative "../benchmark/reference"
+require "stringio"
 
 class BenchmarkCompatibilityTest < Test::Unit::TestCase
   test "the reference tool writes a record for each file" do
@@ -28,6 +30,40 @@ class BenchmarkCompatibilityTest < Test::Unit::TestCase
       assert_equal(JSON.parse(JSON.generate(expected)), valid["tree"])
       assert_equal(["b/invalid.rb", "parse_failure"], invalid.values_at("path", "status"))
       assert_match(/SyntaxError/, invalid["reason"])
+    end
+  end
+
+  test "the reference tool rejects inputs that would give no records" do
+    Dir.mktmpdir do |directory|
+      good = File.join(directory, "good")
+      empty = File.join(directory, "empty")
+      FileUtils.mkdir_p([good, empty, File.join(empty, "directory.rb")])
+      File.write(File.join(good, "a.rb"), "1\n")
+      File.write(File.join(empty, "a.txt"), "1\n")
+      tool = File.expand_path("../benchmark/reference.rb", __dir__)
+      { "fixture=#{directory}/missing" => "does not exist", "fixture=#{good}/a.rb" => "is not a directory",
+        "=#{good}" => "empty name", "fixture=" => "empty directory", "fixture" => "is not NAME=DIRECTORY",
+        "fixture=#{empty}" => "no .rb files" }.each do |corpus, reason|
+        # A valid corpus before or after does not hide the mistake.
+        [[corpus], ["good=#{good}", corpus], [corpus, "good=#{good}"]].each do |arguments|
+          output, error, status = Open3.capture3({ "RUBY_BOX" => nil }, RbConfig.ruby, tool, *arguments)
+          assert_false(status.success?, arguments.inspect)
+          assert_equal("", output, arguments.inspect)
+          assert_include(error, corpus.inspect)
+          assert_include(error, reason)
+        end
+      end
+    end
+  end
+
+  test "the reference tool reads directories with glob characters in their names" do
+    Dir.mktmpdir do |directory|
+      corpus = File.join(directory, "[a]{b}")
+      Dir.mkdir(corpus)
+      File.write(File.join(corpus, "a.rb"), "1\n")
+      output = StringIO.new
+      Compatibility::Reference.run(["fixture=#{corpus}"], output)
+      assert_equal("a.rb", JSON.parse(output.string, max_nesting: false)["path"])
     end
   end
 
