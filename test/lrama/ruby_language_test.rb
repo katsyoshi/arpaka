@@ -2163,6 +2163,34 @@ class ArpakaTest < Test::Unit::TestCase
     assert_equal("(ruby):5:3: invalid multibyte char (US-ASCII)", error.message)
   end
 
+  test "names that start with an upper or title case letter are constants" do
+    ["Éx", "ǅx", "Σ", "Ａ"].each do |name|
+      ["#{name} = 1; #{name}", "::#{name} = 1", "case 1; in #{name}(1) then 1; end", "x = {#{name}:}", "class #{name}; end",
+        "self::#{name} ||= 1", "/(?<#{name}>x)/ =~ y; #{name}"].each do |source|
+        assert_equal(RubyVMCompatibility.rubyvm(source), RubyVMCompatibility.arpaka(GeneratedRubyFrontend, source), source)
+      end
+      ["def f(#{name}); end", "def f(#{name}:); end", "proc { |#{name}| }"].each do |source|
+        assert_name_error(/ cannot be a parameter name\z/, source)
+      end
+      assert_rejected("def f; #{name} = 1; end")
+    end
+    ["é = 1; é", "あ = 1; あ -1", "/(?<あ>x)/ =~ y; あ", "# encoding: binary\nÉ = 1; É"].each do |source|
+      assert_equal(RubyVMCompatibility.rubyvm(source), RubyVMCompatibility.arpaka(GeneratedRubyFrontend, source), source)
+    end
+  end
+
+  test "class and module names are constants" do
+    ["class foo; end", "module foo; end", "class A::foo; end", "class ::é; end", "module あ; end"].each do |source|
+      assert_name_error(%r{\Aclass/module name must be CONSTANT\z}, source)
+    end
+  end
+
+  test "numbered parameter names are variables outside blocks too" do
+    ["_1 -1", "_1 [0]", "_1 /2", "a._1 -1"].each do |source|
+      assert_equal(RubyVMCompatibility.rubyvm(source), RubyVMCompatibility.arpaka(GeneratedRubyFrontend, source), source)
+    end
+  end
+
   test "operators after a dot are one token" do
     ["a.|| b", "a&.&&(1)", "a::||(1)"].each { |source| assert_rejected(source) }
     ["x.*?a", "x.+ ?a, 1", "x.<<?a", "x.a ?a", "a.-> b", "# encoding: binary\né - 1"].each { |source| assert_valid(source) }

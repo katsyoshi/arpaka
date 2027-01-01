@@ -167,7 +167,9 @@ class Builder
     # The options also record the encoding, which the pattern need not have.
     options = regexp.options & (Regexp::IGNORECASE | Regexp::EXTENDED | Regexp::MULTILINE)
     names = Regexp.new(regexp.value, options).names
-    names.grep(/\A[[:lower:]_][[:word:]]*\z/).each { |name| declare_local(name.to_sym, regexp) }
+    # Names of local variables only, which need not be lower case, as in `(?<あ>.)`.
+    # `_1` is kept, which `declare_local` rejects.
+    names.select { |name| NUMBERED_PARAMETERS.include?(name.to_sym) || local_name?(name) }.each { |name| declare_local(name.to_sym, regexp) }
   end
 
   def operator(value)
@@ -485,7 +487,8 @@ class Builder
 
   def parameter(kind, name, value = nil)
     # A label can also be the name of a constant or end with `?` or `!`.
-    reject_parameter_name(name) if kind == :keyword_required && name.match?(/\A[[:upper:]]|[?!]\z/)
+    reject_parameter_name(name) if kind == :keyword_required &&
+      (Lexer.constant_name?(name.to_s) || name.end_with?("?", "!"))
     # The name of a parameter with a default value was declared before the value.
     declare_parameter(name) unless [:optional, :keyword_optional].include?(kind)
     @local_scopes.last.parameters[kind] = name
@@ -1061,6 +1064,11 @@ class Builder
     declare_local(target)
   end
 
+  # `class foo`. The lexer gives a name that is not a constant as an identifier.
+  def reject_class_name(name)
+    raise InvalidSyntax.new("class/module name must be CONSTANT")
+  end
+
   # `def m(A)`, `def m(@a)`. Other variables than local ones cannot be parameters.
   def reject_parameter_name(name)
     raise InvalidSyntax.new("`#{name}` cannot be a parameter name")
@@ -1132,7 +1140,7 @@ class Builder
 
   # The value of `{name:}`, which can be a constant.
   def read_name(name)
-    name.match?(/\A[[:upper:]]/) ? variable(:constant, name) : read_local(name)
+    Lexer.constant_name?(name.to_s) ? variable(:constant, name) : read_local(name)
   end
 
   def read_local(name)

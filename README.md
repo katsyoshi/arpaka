@@ -361,6 +361,8 @@ checks what must be true for all of them:
 - declarations and uses of parameters in nested scopes are valid if they are there;
 - static regexps, and patterns of `case/in`, `in` and `=>`, are valid if they are
   there, and have the same source, options, encoding and structure;
+- names that start with upper, title, lower or no case letters are constants,
+  local variables and methods as there;
 - `parse_with_locations` gives the same tree as `parse`, and ranges that are in order,
   in the source and on the text of the written values;
 - parsing A, then B, then A gives the same result for A and does not change the

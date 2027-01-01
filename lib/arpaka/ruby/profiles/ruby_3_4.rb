@@ -150,7 +150,7 @@
    137 => ["ported", "@builder.assignment_target(@builder.constant_path($1, $3))"],
    138 => ["ported", "@builder.assignment_target(@builder.absolute_constant($2))"],
    139 => ["pass_through", "$1"],
-   140 => ["pass_through", "$1"],
+   140 => ["ported", "@builder.reject_class_name($1)"],
    141 => ["pass_through", "$1"],
    142 => ["ported", "@builder.absolute_constant($2)"],
    143 => ["ported", "@builder.variable(:constant, $1)"],

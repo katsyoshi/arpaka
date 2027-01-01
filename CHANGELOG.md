@@ -32,6 +32,9 @@
   - `/é/n` in a binary source, `x.*?a` and `é - 1` in a binary source;
   - heredocs in sources whose encoding is not UTF-8 or US-ASCII.
 - Fixed wrong ASTs:
+  - names that start with a non-ASCII upper or title case letter, such as `É`, are
+    constants, and named captures such as `(?<あ>.)` are local variables;
+  - `_1 -1` outside a block subtracts from `_1`;
   - a backslash before a non-ASCII character is not part of a regexp, as in `/\é/`;
   - `+2.abs` calls `abs` on `+2`, as `-2.abs` does on `-2`;
   - `((a, b)) = c` and `a, *b, (c, d) = e` keep the nested targets;
@@ -64,6 +67,7 @@
     and `/` in a character class, as in `/[/]/`;
   - non-ASCII characters in a US-ASCII source, except in comments and after `__END__`;
   - `a.||` and `a.&&`;
+  - class and module names that are not constants, as in `class foo`;
   - constants and instance, class and global variables as parameter names, as in
     `def f(A)` and `proc { |@a| }`, and labels such as `A:` and `a?:`;
   - repeated `\C-` or `\M-` as in `"\C-\C-a"`, control characters after them, and a
