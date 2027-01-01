@@ -384,8 +384,9 @@ class Lexer
     offset = code.index(/[^\x00-\x7F]/n, @source_start)
     return unless offset
 
-    line = code.byteslice(0, offset).count("\n") + 1
-    column = offset - (code.byterindex("\n", offset) || -1) - 1
+    # The position is that of the source, whose ignored text has newlines.
+    line = @source.byteslice(0, offset).count("\n") + 1
+    column = offset - (@source.byterindex("\n", offset) || -1) - 1
     fail!("invalid multibyte char (US-ASCII)", offset, line, column)
   end
 

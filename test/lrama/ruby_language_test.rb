@@ -2157,6 +2157,12 @@ class ArpakaTest < Test::Unit::TestCase
     end
   end
 
+  test "an error in a US-ASCII source has the position after ignored lines" do
+    source = "# encoding: us-ascii\n=begin\né\n=end\n  \"é\""
+    error = assert_raise(GeneratedRubyFrontend::LexerError) { GeneratedRubyFrontend.parse(source) }
+    assert_equal("(ruby):5:3: invalid multibyte char (US-ASCII)", error.message)
+  end
+
   test "operators after a dot are one token" do
     ["a.|| b", "a&.&&(1)", "a::||(1)"].each { |source| assert_rejected(source) }
     ["x.*?a", "x.+ ?a, 1", "x.<<?a", "x.a ?a", "a.-> b", "# encoding: binary\né - 1"].each { |source| assert_valid(source) }
