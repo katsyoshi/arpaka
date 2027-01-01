@@ -61,13 +61,22 @@ class IndependencePropertyTest < Test::Unit::TestCase
     assert_equal("second parse differs", error.kind)
   end
 
+  # A parser that drops the ranges of a result at the next parse.
+  test "ranges of an earlier result that a later parse changes are a failure" do
+    error = assert_raise(PropertyTesting::Failure) do
+      check(Pair.new("x", "x = 1"), frontend: expiring)
+    end
+    assert_equal("earlier result changed", error.kind)
+  end
+
   def check(pair, frontend: GeneratedRubyFrontend)
-    first_tree, first = parsed_with_tree(pair.first, frontend)
+    first_result, first = parsed_with_result(pair.first, frontend)
     other = parsed(pair.second, frontend)
     second = parsed(pair.first, frontend)
-    same("earlier tree changed", first, [snapshot(first_tree[0]), first_tree[1]]) if first_tree
+    # The ranges are read again from the result, which later parses must keep.
+    same("earlier result changed", first, observe(first_result)) if first_result
     same("second parse differs", first, second)
-    return :invalid_a unless first_tree
+    return :invalid_a unless first_result
 
     other.first == :error ? :invalid_b : :both_valid
   end
@@ -85,15 +94,34 @@ class IndependencePropertyTest < Test::Unit::TestCase
     end
   end
 
-  def parsed(source, frontend = GeneratedRubyFrontend) = parsed_with_tree(source, frontend).last
+  def expiring
+    latest = nil
+    result_class = Struct.new(:result, :expired) do
+      def ast = result.ast
+      def location(node) = expired ? nil : result.location(node)
+    end
+    Module.new do
+      [:Error, :ParseError, :LexerError].each { |name| const_set(name, GeneratedRubyFrontend.const_get(name)) }
+      define_singleton_method(:parse_with_locations) do |source|
+        latest&.expired = true
+        latest = result_class.new(GeneratedRubyFrontend.parse_with_locations(source), false)
+      end
+    end
+  end
 
-  # A copy of the tree and the ranges, which later parses cannot change.
-  def parsed_with_tree(source, frontend)
+  def parsed(source, frontend = GeneratedRubyFrontend) = parsed_with_result(source, frontend).last
+
+  # The result and a copy of its tree and ranges, which later parses cannot change.
+  def parsed_with_result(source, frontend)
     result = frontend.parse_with_locations(source)
-    ranges = LocationCompatibility.nodes(result.ast, targets: true).map { |node| result.location(node)&.to_h }
-    [[result.ast, ranges], [snapshot(result.ast), ranges]]
+    [result, observe(result)]
   rescue GeneratedRubyFrontend::ParseError, GeneratedRubyFrontend::LexerError => error
     [nil, [:error, error.class.name, error.message]]
+  end
+
+  def observe(result)
+    ranges = LocationCompatibility.nodes(result.ast, targets: true).map { |node| result.location(node)&.to_h }
+    [snapshot(result.ast), ranges]
   end
 
   def snapshot(value)

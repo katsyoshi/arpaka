@@ -176,6 +176,44 @@ class LocationPropertyTest < Test::Unit::TestCase
       shares: { accepted: 0.5, rejected: 0.05 }) { |program| check(program) }
   end
 
+  Span = Data.define(:start_offset, :end_offset, :start_line, :start_column, :end_line, :end_column)
+
+  test "empty ranges are only accepted between characters" do
+    source = "é"
+    [0, 2].each { |offset| assert_nothing_raised { check_range(source, Span.new(offset, offset, 1, offset, 1, offset)) } }
+    [[1, 1], [0, 1], [1, 2]].each do |from, to|
+      error = assert_raise(PropertyTesting::Failure) { check_range(source, Span.new(from, to, 1, from, 1, to)) }
+      assert_equal("range inside a character", error.kind)
+    end
+  end
+
+  test "a source that only one of the parse methods accepts is a failure" do
+    { "parse" => :parse_with_locations, "parse_with_locations" => :parse }.each do |succeeded, failing|
+      frontend = failing_in(failing)
+      error = assert_raise(PropertyTesting::Failure) { check(Program.new("1", []), frontend: frontend) }
+      assert_equal("only #{succeeded} succeeded", error.kind)
+      assert_include(error.actual, "#{failing} raised")
+      # Shrinking keeps the reason.
+      report = PropertyTesting.run("one side", Pbt.array(Pbt.constant("1"), min: 1, max: 5), seed: 1, cases: 10,
+        render: ->(values) { Program.new(values.join("\n"), []) }) { |program| check(program, frontend: frontend) }
+      assert_equal(["only #{succeeded} succeeded", "1"], [report.failure.kind, report.shrunk.source])
+    end
+  end
+
+  # A frontend that rejects every source in one of its methods.
+  def failing_in(failing)
+    Module.new do
+      [:Error, :ParseError, :LexerError].each { |name| const_set(name, GeneratedRubyFrontend.const_get(name)) }
+      [:parse, :parse_with_locations].each do |name|
+        define_singleton_method(name) do |source|
+          raise GeneratedRubyFrontend::LexerError, "invalid" if name == failing
+
+          GeneratedRubyFrontend.public_send(name, source)
+        end
+      end
+    end
+  end
+
   # CRLF of the source is a newline in a value, but not in the range of the node.
   def normalized(text) = text.gsub("\r\n", "\n")
 
@@ -183,7 +221,13 @@ class LocationPropertyTest < Test::Unit::TestCase
     source = program.source
     plain = outcome { frontend.parse(source) }
     located = outcome { frontend.parse_with_locations(source) }
-    if plain.is_a?(frontend::Error) || located.is_a?(frontend::Error)
+    rejected = [plain, located].map { |result| result.is_a?(frontend::Error) }
+    if rejected.uniq.length > 1
+      succeeded, failed = rejected.first ? ["parse_with_locations", "parse"] : ["parse", "parse_with_locations"]
+      error = rejected.first ? plain : located
+      fail_with("only #{succeeded} succeeded", "both succeed or both fail", "#{failed} raised #{error.class}: #{error.message}")
+    end
+    if rejected.first
       # Only `parse_with_locations` gives the position of a syntax error.
       message = ->(error) { error.message.sub(/\A\(ruby\):\d+:\d+: /, "") }
       same("same error", [plain.class, message.call(plain)], [located.class, message.call(located)])
@@ -224,8 +268,14 @@ class LocationPropertyTest < Test::Unit::TestCase
       before = source.byteslice(0, offset).b
       same("line and column", [before.count("\n") + 1, offset - (before.rindex("\n")&.+(1) || 0)], [line, column])
     end
+    # Both ends, as an empty range inside a character is valid as a string.
     fail_with("range inside a character", "whole characters", span.inspect) unless
-      source.byteslice(span.start_offset...span.end_offset).valid_encoding?
+      [span.start_offset, span.end_offset].all? { |offset| character_boundary?(source, offset) }
+  end
+
+  def character_boundary?(source, offset)
+    offset == source.bytesize || source.byteslice(0, offset).valid_encoding? &&
+      source.byteslice(offset, source.bytesize - offset).valid_encoding?
   end
 
   def same(kind, expected, actual)

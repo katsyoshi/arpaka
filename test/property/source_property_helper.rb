@@ -40,13 +40,16 @@ module SourceProperties
 
   # Compares types and encodings as well as values: 1 is not 1.0, and 0.0 not -0.0.
   def compare_values(source, frontend: GeneratedRubyFrontend)
-    compare_source(source, frontend: frontend) do |reference, tree|
-      expected = RubyVMCompatibility.normalize_rubyvm(reference)
-      actual = RubyVMCompatibility.normalize_arpaka(tree)
-      unless expected == actual
-        raise PropertyTesting::Failure.new("different values", expected: expected.inspect, actual: actual.inspect)
-      end
-    end
+    compare_source(source, frontend: frontend) { |reference, tree| compare_trees(reference, tree) }
+  end
+
+  # The trees that `compare_source` gives.
+  def compare_trees(reference, tree)
+    expected = RubyVMCompatibility.normalize_rubyvm(reference)
+    actual = RubyVMCompatibility.normalize_arpaka(tree)
+    return if expected == actual
+
+    raise PropertyTesting::Failure.new("different values", expected: expected.inspect, actual: actual.inspect)
   end
 
   # The frontends are generated from the development revision. Ruby 4.1 and later
