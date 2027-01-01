@@ -12,6 +12,9 @@
   no longer with that of the development revision.
 - `arpaka generate --ruby-source`, `arpaka generate --parse-y` and
   `arpaka sample generate` still work and will be removed in Arpaka 3.0.
+- Arpaka now requires Ruby 4.0.10 or later. Earlier releases of Ruby 4.0 have bugs in
+  Ruby Box and in `parse.y` that were fixed since. Generated files still run on every
+  Ruby 4.0.
 - Generated files now have the permissions that the umask allows, and `--force`
   keeps those of the file it replaces. Generated files had the mode 0644 before.
 - `--help` and `-h` now show the usage even when the source tree or other

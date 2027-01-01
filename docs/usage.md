@@ -12,7 +12,7 @@ represented completely in the AST.
 
 ## Requirements and execution model
 
-Arpaka requires Ruby 4.0 or later. Generation and compilation use Ruby Box to
+Arpaka requires Ruby 4.0.10 or later. Generation and compilation use Ruby Box to
 isolate Ruby-specific Lrama extensions, so start the generator with
 `RUBY_BOX=1`:
 

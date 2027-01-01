@@ -29,14 +29,14 @@ The AST comparison task below records agreement separately from parse success.
 
 ## Requirements
 
-Ruby 4.0 or later. Start the generator with `RUBY_BOX=1`: Ruby Box isolates the
+Ruby 4.0.10 or later. Start the generator with `RUBY_BOX=1`: Ruby Box isolates the
 Ruby-specific extensions to Lrama. `Lrama::Ruby.compile` also loads each generated
 parser in a separate box, so parsers with the same class name can coexist.
 
 Generated `.rb` files have no gem dependencies and can also be required normally
 without Ruby Box.
 
-Generation always needs Ruby 4.0 or later, but the input can also be the `parse.y`
+Generation always needs Ruby 4.0.10 or later, but the input can also be the `parse.y`
 of Ruby 3.3, 3.4, 4.0 or 4.1, passed with `--parse-y`. Those profiles target one
 revision each: v3.3.10, v4.0.10, v4.1.0 and the 3.4 revision recorded in
 `lib/arpaka/ruby/profiles/`.
