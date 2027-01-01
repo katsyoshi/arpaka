@@ -2194,6 +2194,8 @@ class ArpakaTest < Test::Unit::TestCase
       %q("#{/(?<foo>x)/ =~ y && foo -1}"), %q("#{/(?<foo>x)/ =~ y ? foo -1 : 0}"), %q("#{1 ? /(?<foo>x)/ =~ y : foo -1}"),
       %q("#{if /(?<foo>x)/ =~ y then foo -1 end}"), %q("#{case /(?<foo>x)/ =~ y when foo -1 then 1 end}"),
       %q("#{while /(?<foo>x)/ =~ y do foo -1 end}"), %q("#{foo -1 if /(?<foo>x)/ =~ y}"),
+      %q("#{for a in /(?<foo>x)/ =~ y do foo -1 end}"), %q("#{begin; f; rescue /(?<foo>x)/ =~ y; foo -1; end}"),
+      %q("#{def m() /(?<foo>x)/ =~ y; foo -1; end}"), %q("#{def self.m(a) /(?<foo>x)/ =~ y; foo -1; end}"),
       %q("#{/(?<foo>x)/ =~ y rescue foo -1}"), "\"\#{/(?<foo>x)/ =~\n# c\ny\nfoo -1}\"",
       # The names are assigned after the right side.
       %q("#{/(?<foo>x)/ =~ f(foo -1)}"), %q("#{/(?<foo>x)/ =~ f(y) + (foo -1)}"), %q("#{/(?<foo>x)/ =~ "#{foo -1}"}"),

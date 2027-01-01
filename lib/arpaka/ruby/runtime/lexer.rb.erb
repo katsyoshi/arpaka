@@ -306,7 +306,7 @@ class Lexer
     :tANDOP, :tOROP, :keyword_and, :keyword_or, :keyword_not, :keyword_defined,
     :modifier_if, :modifier_unless, :modifier_while, :modifier_until, :modifier_rescue,
     :keyword_if, :keyword_unless, :keyword_elsif, :keyword_else, :keyword_while, :keyword_until,
-    :keyword_case, :keyword_when, :keyword_then, :keyword_begin, :keyword_ensure,
+    :keyword_case, :keyword_when, :keyword_in, :keyword_then, :keyword_begin, :keyword_rescue, :keyword_ensure,
     :keyword_do, :keyword_do_block, :keyword_do_cond, :keyword_do_LAMBDA,
     :keyword_return, :keyword_break, :keyword_next,
     :tIDENTIFIER, :tCONSTANT, :tFID, :keyword_super, :keyword_yield
@@ -618,7 +618,9 @@ class Lexer
   # Called before the token of a regexp literal is remembered, so that `@previous`
   # is the token before the literal.
   def remember_match_literal(pattern, metadata)
-    operand = BEFORE_MATCH_OPERAND.include?(@previous) || @closed_block_parameters
+    # The body of a method can follow the parentheses of its parameters.
+    operand = BEFORE_MATCH_OPERAND.include?(@previous) || @closed_block_parameters ||
+      @previous == ")" && @context.method_body_start
     @match_literal = operand && pattern ? [Builder.regexp_pattern(pattern, metadata), metadata.fetch(:options)] : nil
   end
 
