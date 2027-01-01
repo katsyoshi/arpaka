@@ -35,14 +35,39 @@ module Compatibility
       ["error", nil, "#{error.class}: #{error.message}"]
     end
 
-    def run(corpora, output)
-      normalizer = Normalizer.new
-      corpora.each do |corpus|
-        name, directory = corpus.split("=", 2)
-        root = File.expand_path(directory)
-        Dir[File.join(root, "**", "*.rb")].sort.each do |file|
-          next unless File.file?(file)
+    class InputError < StandardError; end
 
+    # The name, directory and files of each `NAME=DIRECTORY`. Every input is
+    # checked, so that a mistake in one of several is not missed.
+    def inputs(corpora)
+      errors = []
+      found = corpora.map do |corpus|
+        name, directory = corpus.split("=", 2)
+        problem = if directory.nil? then "is not NAME=DIRECTORY"
+        elsif name.empty? then "has an empty name"
+        elsif directory.empty? then "has an empty directory"
+        elsif !File.exist?(directory) then "has a directory that does not exist"
+        elsif !File.directory?(directory) then "has a path that is not a directory"
+        end
+        unless problem
+          root = File.expand_path(directory)
+          # `base` keeps characters such as `[` in the directory out of the pattern.
+          files = Dir.glob("**/*.rb", base: root).sort.map { |path| File.join(root, path) }.select { |file| File.file?(file) }
+          problem = "has no .rb files" if files.empty?
+        end
+        errors << "#{corpus.inspect} #{problem}" if problem
+        [name, root, files]
+      end
+      raise InputError, errors.join("\n") unless errors.empty?
+
+      found
+    end
+
+    def run(corpora, output)
+      checked = inputs(corpora)
+      normalizer = Normalizer.new
+      checked.each do |name, root, files|
+        files.each do |file|
           output.puts JSON.generate(record(name, root, file, normalizer), max_nesting: false)
         end
       end
@@ -51,7 +76,11 @@ module Compatibility
 end
 
 if $PROGRAM_NAME == __FILE__
-  abort "Usage: ruby benchmark/reference.rb NAME=DIRECTORY..." if ARGV.empty? || ARGV.any? { |corpus| !corpus.include?("=") }
+  abort "Usage: ruby benchmark/reference.rb NAME=DIRECTORY..." if ARGV.empty?
 
-  Compatibility::Reference.run(ARGV, $stdout)
+  begin
+    Compatibility::Reference.run(ARGV, $stdout)
+  rescue Compatibility::Reference::InputError => error
+    abort error.message
+  end
 end
