@@ -2202,6 +2202,8 @@ class ArpakaTest < Test::Unit::TestCase
       %q("#{x do |a = proc { || 1 }| /(?<foo>x)/ =~ y; foo -1 end}"),
       # A match in a later string is not one of an earlier literal.
       %q("#{%r{(?<foo>x)}; "#{/bar/ =~ y}"; foo -1}"), %q("#{/(?<foo>x)/; %W[#{/bar/ =~ y}]; foo -1}"),
+      %q("#{f /(?<foo>x)/ =~ y do foo -1 end}"), %q("#{a.f 1, /(?<foo>x)/ =~ y.z do |b| foo -1 end}"),
+      %q("#{/(?<foo>x)/ =~ a.map do foo -1 end}"), %q("#{/(?<foo>x)/ =~ (g x do foo -1 end)}"),
       %q("#{/(?<foo>x)/ =~ y rescue foo -1}"), "\"\#{/(?<foo>x)/ =~\n# c\ny\nfoo -1}\"",
       # The names are assigned after the right side.
       %q("#{/(?<foo>x)/ =~ f(foo -1)}"), %q("#{/(?<foo>x)/ =~ f(y) + (foo -1)}"), %q("#{/(?<foo>x)/ =~ "#{foo -1}"}"),

@@ -624,7 +624,9 @@ class Lexer
       @match_literal = nil
     end
     while (capture = @pending_captures.last) &&
-        (depth < capture.first || depth == capture.first && AFTER_MATCH_OPERAND.include?(@previous))
+        (depth < capture.first || depth == capture.first && AFTER_MATCH_OPERAND.include?(@previous) ||
+          # This `do` opens the block of a command whose argument is the match.
+          depth == capture.first + 1 && @previous == :keyword_do_block)
       declare_pending_captures
     end
   end
