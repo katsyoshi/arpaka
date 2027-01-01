@@ -2135,7 +2135,7 @@ class Lexer
     return [:tCONSTANT, :tFID, :keyword_super, :keyword_yield].include?(@previous) unless @previous == :tIDENTIFIER
 
     # As in Ruby, `_1 -1` subtracts from `_1`, also outside a block.
-    !@previous_value.to_s.match?(/\A_[1-9]\z/n) && !local_variable?(@previous_value)
+    !@previous_value.to_s.match?(/\A_[1-9]\z/) && !local_variable?(@previous_value)
   end
 
   # The parser knows the local variables, but an interpolation is read at once

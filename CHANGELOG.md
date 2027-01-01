@@ -31,6 +31,8 @@
   - the empty escape `"\u{}"`;
   - `/é/n` in a binary source, `x.*?a` and `é - 1` in a binary source;
   - heredocs in sources whose encoding is not UTF-8 or US-ASCII.
+- Fixed a warning about a binary regexp match that the parser printed for some
+  non-ASCII identifiers, as in `あ -1`.
 - Fixed wrong ASTs:
   - names that start with a non-ASCII upper or title case letter, such as `É`, are
     constants, and named captures such as `(?<あ>.)` are local variables;

@@ -4,6 +4,7 @@ require "test_helper"
 require_relative "../generated_frontend_helper"
 require_relative "../parameter_compatibility_helper"
 require_relative "../pattern_compatibility_helper"
+require_relative "../rubyvm_compatibility_helper"
 require_relative "../syntax_compatibility_helper"
 require "open3"
 require "rbconfig"
@@ -2177,6 +2178,16 @@ class ArpakaTest < Test::Unit::TestCase
     ["é = 1; é", "あ = 1; あ -1", "/(?<あ>x)/ =~ y; あ", "# encoding: binary\nÉ = 1; É"].each do |source|
       assert_equal(RubyVMCompatibility.rubyvm(source), RubyVMCompatibility.arpaka(GeneratedRubyFrontend, source), source)
     end
+  end
+
+  test "identifiers that are not ASCII are read without warnings" do
+    extend CapturedWarnings
+    sources = ["あ -1", "é -1", "a.é -1", "_1 -1", "_9 -1", "_10 -1", "_1é -1", "# encoding: binary\né -1"]
+    trees, errors = capture_warnings do
+      sources.map { |source| RubyVMCompatibility.arpaka(GeneratedRubyFrontend, source) }
+    end
+    assert_equal("", errors)
+    assert_equal(sources.map { |source| RubyVMCompatibility.rubyvm(source) }, trees)
   end
 
   test "class and module names are constants" do
