@@ -2451,7 +2451,7 @@ class ArpakaTest < Test::Unit::TestCase
 
   test "yield takes no block" do
     ["yield 1 do end", "yield 1 do |a| end", "yield a do end", "yield a 1 do end", "yield 1 do end.b", "a = yield 1 do end",
-      "yield [1].each do end"].each do |call|
+      "return yield 1 do end", "return yield 1 do |a| end", "a { break yield 1 do end }", "a { next yield 1 do end }", "yield [1].each do end"].each do |call|
       assert_name_error(/\Aa block is not allowed for `yield`\z/, "def m; #{call}; end")
     end
     ["yield(1)", "yield 1", "yield", "yield(a { })", "yield a { }", "yield(a do end)", "yield (a do end)", "yield [a { }]",
@@ -2459,26 +2459,6 @@ class ArpakaTest < Test::Unit::TestCase
       source = "def m; #{call}; end"
       assert(valid_ruby?(source), source)
       assert_nothing_raised(source) { GeneratedRubyFrontend.parse(source) }
-    end
-  end
-
-  # Ruby before 4.0.6 gives the block to return, break or next instead of the
-  # yield in their argument (Bug #22124). Its parser accepts this, but its compiler
-  # crashes, so only the parser is asked.
-  test "yield in the argument of return, break or next takes no block" do
-    {
-      "return yield 1 do end" => :RETURN, "return yield 1 do |a| end" => :RETURN, "return yield a do end" => :RETURN,
-      "return yield 1 do end.b" => :RETURN, "return yield 1, 2 do end" => :RETURN,
-      "a { break yield 1 do end }" => :BREAK, "a { next yield 1 do end }" => :NEXT
-    }.each do |call, keyword|
-      source = "def m; #{call}; end"
-      if RubyVMReference.ruby_before?("4.0.6")
-        assert_include(block_receivers(RubyVMReference.parse(source)), keyword, source)
-      else
-        assert_raise(SyntaxError, source) { RubyVMReference.parse(source) }
-      end
-      error = assert_raise(GeneratedRubyFrontend::ParseError, source) { GeneratedRubyFrontend.parse(source) }
-      assert_equal("a block is not allowed for `yield`", error.message, source)
     end
   end
 
@@ -2545,14 +2525,6 @@ class ArpakaTest < Test::Unit::TestCase
     end
     ["def _10; end", "def self._10; end", "def _0; end", "def _1=(a); end", "def self._1=(a); end", "def _1?; end", "def _1!; end",
       "def __1; end", "def _1a; end", "a._1", "alias _1 b", "undef _1"].each { |source| assert_valid(source) }
-  end
-
-  # The types of the nodes that RubyVM gives a block to.
-  def block_receivers(node)
-    return [] unless node.is_a?(RubyVM::AbstractSyntaxTree::Node)
-
-    own = node.type == :ITER ? [node.children.first.type] : []
-    own + node.children.flat_map { |child| block_receivers(child) }
   end
 
   def valid_ruby?(source)

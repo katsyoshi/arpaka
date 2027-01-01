@@ -5,28 +5,6 @@ require_relative "../benchmark/compatibility/normalizer"
 
 # Compares the meaning of ASTs with RubyVM::AbstractSyntaxTree.
 module RubyVMCompatibility
-  # Sources that older Ruby reads differently, by the release that fixed this,
-  # each with a form that has the intended meaning on every Ruby, because its
-  # parentheses or braces leave no choice.
-  BLOCK_BINDING_SOURCES = {
-    # Bug #22124: a block that belongs to a call in the argument of return, break
-    # or next is given to the return, break or next itself.
-    "4.0.6" => {
-      "return foo a do end" => "return foo(a) do end",
-      "return foo.bar a do end" => "return foo.bar(a) do end",
-      "return super a do end" => "return super(a) do end",
-      "a { break b 1 do end }" => "a { break b(1) do end }",
-      "a { next b 1 do end }" => "a { next b(1) do end }"
-    }.freeze,
-    # Bug #22450: such a do block is taken from the call when the return, break or
-    # next is in the arguments of a command.
-    "4.0.10" => {
-      "a 1, if true then return b + c do end end" => "a 1, if true then return b + c {} end",
-      "a { x 1, if true then break b + c do end end }" => "a { x 1, if true then break b + c {} end }",
-      "a { x 1, if true then next b + c do end end }" => "a { x 1, if true then next b + c {} end }"
-    }.freeze
-  }.freeze
-
   SOURCES = [
     "defined?(a) && b",
     "!(defined?(a) && b)",
@@ -833,15 +811,7 @@ module RubyVMCompatibility
 
   module_function
 
-  # The meaning that Arpaka's AST of the source is to have.
   def rubyvm(source)
-    BLOCK_BINDING_SOURCES.each do |fixed, forms|
-      source = forms.fetch(source, source) if RubyVMReference.ruby_before?(fixed)
-    end
-    rubyvm_as_parsed(source)
-  end
-
-  def rubyvm_as_parsed(source)
     normalize_rubyvm(RubyVMReference.parse(source, keep_script_lines: false))
   end
 

@@ -8,11 +8,6 @@ module RubyVMReference
 
   module_function
 
-  # Whether the running Ruby is older than the release that fixed one of its bugs.
-  def ruby_before?(version)
-    Gem::Version.new(RUBY_VERSION) < Gem::Version.new(version)
-  end
-
   def parse(source, **options)
     verbose = VERBOSE_BINDING.eval("$VERBOSE")
     VERBOSE_BINDING.eval("$VERBOSE = nil")

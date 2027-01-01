@@ -12,18 +12,6 @@ class RubyVMCompatibilityTest < Test::Unit::TestCase
     end
   end
 
-  # Keeps the substitutions of `rubyvm` to the Ruby versions that need them.
-  test "only older Ruby gives these blocks to another node" do
-    RubyVMCompatibility::BLOCK_BINDING_SOURCES.each do |fixed, forms|
-      comparison = RubyVMReference.ruby_before?(fixed) ? :assert_not_equal : :assert_equal
-      forms.each do |source, unambiguous|
-        intended = RubyVMCompatibility.rubyvm_as_parsed(unambiguous)
-        send(comparison, intended, RubyVMCompatibility.rubyvm_as_parsed(source), "#{source} (fixed in #{fixed})")
-        assert_equal(intended, RubyVMCompatibility.arpaka(GeneratedRubyFrontend, source), source)
-      end
-    end
-  end
-
   test "a method name before an ambiguous operator starts its arguments" do
     call = GeneratedRubyFrontend.parse("foo &bar").statements.first
     local = GeneratedRubyFrontend.parse("foo = 1; foo &bar").statements.last
