@@ -385,9 +385,13 @@ class Lexer
     # matches assign once their right sides end.
     @match_literal = nil
     @pending_captures = []
-    # How deep the parameters of a block are, while they are read.
-    @block_parameters_depth = nil
+    # The depths of the block parameters being read, which a default value can
+    # nest.
+    @block_parameters_depths = []
     @closed_block_parameters = false
+    # Whether a `<` would start the superclass of a class.
+    @class_header = false
+    @opened_superclass = false
     # Where comments and other ignored text end, by where they start.
     @ignored = {}
   end
@@ -576,6 +580,7 @@ class Lexer
     @previous = known
     @previous_value = value
     track_block_parameters
+    track_class_header
     @context.begin_expression = expression_begin_after(known)
     @context.lex_state = lexical_state_after(known)
     @context.command_start = command_start_after(known)
@@ -590,10 +595,20 @@ class Lexer
     return unless @previous == "|"
 
     if ["{", :tLBRACE_ARG, :keyword_do, :keyword_do_block].include?(@previous_previous)
-      @block_parameters_depth = @context.level_depth
-    elsif @block_parameters_depth == @context.level_depth
-      @block_parameters_depth = nil
+      @block_parameters_depths << @context.level_depth
+    elsif @block_parameters_depths.last == @context.level_depth
+      @block_parameters_depths.pop
       @closed_block_parameters = true
+    end
+  end
+
+  # Tells the `<` of a superclass from the comparison.
+  def track_class_header
+    @opened_superclass = @class_header && @previous == "<"
+    if @previous == :keyword_class
+      @class_header = true
+    elsif ["<", :tLSHFT, "\n", ";"].include?(@previous)
+      @class_header = false
     end
   end
 
@@ -601,6 +616,9 @@ class Lexer
   # declares them, but it sees an interpolation only when all of it has been read.
   def track_named_captures
     depth = @context.level_depth
+    # Tokens of an interpolation are replayed here, and the matches in them are
+    # not of a literal that came before the string.
+    @match_literal = nil if @previous == :tSTRING_DBEG
     if @previous == :tMATCH && @previous_previous == :tREGEXP_END && @match_literal
       @pending_captures << [depth, Builder.capture_names(*@match_literal)]
       @match_literal = nil
@@ -620,7 +638,9 @@ class Lexer
   def remember_match_literal(pattern, metadata)
     # The body of a method can follow the parentheses of its parameters.
     operand = BEFORE_MATCH_OPERAND.include?(@previous) || @closed_block_parameters ||
-      @previous == ")" && @context.method_body_start
+      @previous == ")" && @context.method_body_start ||
+      @previous == "<" && @opened_superclass ||
+      @previous == :tLSHFT && @previous_previous == :keyword_class
     @match_literal = operand && pattern ? [Builder.regexp_pattern(pattern, metadata), metadata.fetch(:options)] : nil
   end
 
