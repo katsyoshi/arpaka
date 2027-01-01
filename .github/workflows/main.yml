@@ -89,14 +89,21 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     continue-on-error: true
     runs-on: ubuntu-latest
-    name: Ractor compatibility (Ruby ${{ matrix.ruby }})
+    name: Ractor compatibility (${{ matrix.grammar }} grammar on Ruby ${{ matrix.ruby }})
     strategy:
       fail-fast: false
+      # `ruby` runs the frontend that is generated from `source`. `reference` is the
+      # Ruby whose RubyVM::AbstractSyntaxTree is expected, that of the same grammar.
       matrix:
-        ruby:
-          - '4.0'
-          - '4.1'
-          - 'head'
+        include:
+          # Each grammar agrees with its Ruby. The development revision in
+          # `vendor/ruby` has no release, so it is compared with head.
+          - { grammar: '4.0', source: vendor/ruby-4.0, reference: '4.0', ruby: '4.1' }
+          - { grammar: '4.1', source: vendor/ruby-4.1, reference: '4.1', ruby: '4.1' }
+          - { grammar: 'development', source: vendor/ruby, reference: 'head', ruby: 'head' }
+          # A frontend returns the same AST on every Ruby that can run it.
+          - { grammar: '4.1', source: vendor/ruby-4.1, reference: '4.1', ruby: '4.0' }
+          - { grammar: '4.1', source: vendor/ruby-4.1, reference: '4.1', ruby: 'head' }
 
     steps:
       - uses: actions/checkout@v6
@@ -138,6 +145,21 @@ jobs:
           repository: tric/trick2025
           path: external/trick2025
           fetch-depth: 1
+      - name: Set up the reference Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.reference }}
+      - name: Build RubyVM reference cache
+        run: |
+          ruby -v
+          ruby benchmark/reference.rb \
+            rails=external/rails \
+            trick2013=external/trick2013 \
+            trick2015=external/trick2015 \
+            trick2018=external/trick2018 \
+            trick2022=external/trick2022 \
+            trick2025=external/trick2025 \
+            > ractor-reference-cache.jsonl
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
@@ -145,56 +167,12 @@ jobs:
           rubygems: latest
           bundler: latest
           bundler-cache: true
-      - name: Build RubyVM reference cache
-        env:
-          RUBY_BOX: ''
-        run: |
-          ruby -rjson -rdigest -Ibenchmark -e '
-            require "compatibility/normalizer"
-            normalizer = Compatibility::Normalizer.new
-            corpora = {
-              "rails" => "external/rails",
-              "trick2013" => "external/trick2013",
-              "trick2015" => "external/trick2015",
-              "trick2018" => "external/trick2018",
-              "trick2022" => "external/trick2022",
-              "trick2025" => "external/trick2025"
-            }
-            corpora.each do |name, directory|
-              root = File.expand_path(directory)
-              Dir[File.join(root, "**", "*.rb")].sort.each do |file|
-              source = File.binread(file).force_encoding(Encoding::UTF_8)
-              reason = nil
-              begin
-                tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
-                unless tree.type == :SCOPE && tree.children.length == 3 && tree.children[1].nil?
-                  raise Compatibility::Unsupported.new(:rubyvm, "unsupported root scope shape")
-                end
-                value = normalizer.rubyvm(tree.children.fetch(2))
-                canonical = value.is_a?(Array) && value.first == :sequence ? value : [:sequence, value.nil? ? [] : [value]]
-                status = "ok"
-              rescue Compatibility::Unsupported => error
-                canonical = nil
-                status = "unverified"
-                reason = error.detail
-              rescue SyntaxError, StandardError => error
-                canonical = nil
-                status = "parse_failure"
-                reason = "#{error.class}: #{error.message}"
-              end
-              record = { "type" => "reference", "corpus" => name,
-                "path" => file.delete_prefix(root + File::SEPARATOR), "sha256" => Digest::SHA256.hexdigest(source),
-                "status" => status, "elapsed_seconds" => 0.0, "tree" => canonical }
-              record["reason"] = reason if reason
-              puts JSON.generate(record, max_nesting: false)
-              end
-            end
-          ' > ractor-reference-cache.jsonl
       - name: Generate frontend
         env:
           RUBY_BOX: '1'
+          RUBY_SOURCE: ${{ matrix.source }}
         run: >-
-          bundle exec ruby -Ilib exe/arpaka generate --ruby-source vendor/ruby
+          bundle exec ruby -Ilib exe/arpaka generate --source-dir "$RUBY_SOURCE"
           --class-name CompatibilityFrontend --output ractor-frontend.rb
       - name: Run Thread compatibility check
         env:
@@ -233,7 +211,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: compatibility-reports-ruby-${{ matrix.ruby }}
+          name: compatibility-reports-${{ matrix.grammar }}-grammar-ruby-${{ matrix.ruby }}
           path: |
             thread-report.jsonl
             ractor-report.jsonl

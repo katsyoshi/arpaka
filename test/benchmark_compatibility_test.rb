@@ -12,6 +12,25 @@ require_relative "rubyvm_reference_helper"
 require_relative "../benchmark/compatibility"
 
 class BenchmarkCompatibilityTest < Test::Unit::TestCase
+  test "the reference tool writes a record for each file" do
+    Dir.mktmpdir do |directory|
+      File.write(File.join(directory, "a.rb"), "a = 1\n")
+      FileUtils.mkdir_p(File.join(directory, "b"))
+      File.write(File.join(directory, "b", "invalid.rb"), "def")
+      tool = File.expand_path("../benchmark/reference.rb", __dir__)
+      output, status = Open3.capture2({ "RUBY_BOX" => nil }, RbConfig.ruby, tool, "fixture=#{directory}", err: File::NULL)
+      assert_predicate(status, :success?)
+
+      valid, invalid = output.lines.map { |line| JSON.parse(line, max_nesting: false) }
+      assert_equal(["reference", "fixture", "a.rb", "ok"], valid.values_at("type", "corpus", "path", "status"))
+      assert_equal(Digest::SHA256.hexdigest("a = 1\n"), valid["sha256"])
+      expected = Compatibility::Normalizer.new.arpaka(GeneratedRubyFrontend.parse("a = 1\n"))
+      assert_equal(JSON.parse(JSON.generate(expected)), valid["tree"])
+      assert_equal(["b/invalid.rb", "parse_failure"], invalid.values_at("path", "status"))
+      assert_match(/SyntaxError/, invalid["reason"])
+    end
+  end
+
   test "normalizer distinguishes an empty case/in else from no else" do
     trees = ["case x; in 1; 2; end", "case x; in 1; 2; else; end"].map do |source|
       Compatibility::Normalizer.new.rubyvm(RubyVMReference.parse(source).children.fetch(2))

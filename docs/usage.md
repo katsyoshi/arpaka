@@ -418,60 +418,23 @@ reports a reference-cache miss as an error.
 
 `benchmark/compatibility.rb` reads this cache; it does not create RubyVM
 reference records during a normal comparison. Generate the cache as a separate
-oracle step using the same Ruby version as the comparison. A minimal local
-example is:
+oracle step with the Ruby whose grammar the frontend has:
 
-```ruby
-# Save as local/tmp/build-reference-cache.rb and run with:
-# bundle exec ruby -Ilib local/tmp/build-reference-cache.rb
-require "digest"
-require "json"
-require_relative "../../benchmark/compatibility/normalizer"
-
-corpora = {
-  "rails" => "/path/to/rails",
-  "trick25" => "/path/to/trick2025",
-  "trick22" => "/path/to/trick2022",
-  "trick18" => "/path/to/trick2018",
-  "trick15" => "/path/to/trick2015",
-  "trick13" => "/path/to/trick2013"
-}
-normalizer = Compatibility::Normalizer.new
-
-File.open("local/tmp/arpaka-reference-all.jsonl", "w") do |out|
-  corpora.each do |name, root|
-    Dir.glob(File.join(root, "**", "*.rb")).sort.each do |path|
-      source = File.binread(path).force_encoding(Encoding::UTF_8)
-      relative = path.delete_prefix(File.expand_path(root) + File::SEPARATOR)
-      record = {
-        "type" => "reference", "corpus" => name, "path" => relative,
-        "sha256" => Digest::SHA256.hexdigest(source), "status" => "ok",
-        "elapsed_seconds" => 0.0
-      }
-      begin
-        tree = RubyVM::AbstractSyntaxTree.parse(source, keep_script_lines: false)
-        value = normalizer.rubyvm(tree.children.fetch(2))
-        record["tree"] = value.is_a?(Array) && value.first == :sequence ? value :
-          [:sequence, value.nil? ? [] : [value]]
-      rescue SyntaxError => error
-        record["status"] = "parse_failure"
-        record["reason"] = "#{error.class}: #{error.message}"
-      rescue Compatibility::Unsupported => error
-        record["status"] = "unverified"
-        record["side"] = error.side.to_s
-        record["reason"] = error.detail
-      rescue StandardError => error
-        record["status"] = "error"
-        record["reason"] = "#{error.class}: #{error.message}"
-      end
-      out.puts(JSON.generate(record, max_nesting: false))
-    end
-  end
-end
+```sh
+ruby benchmark/reference.rb \
+  rails=/path/to/rails \
+  trick25=/path/to/trick2025 \
+  trick22=/path/to/trick2022 \
+  trick18=/path/to/trick2018 \
+  trick15=/path/to/trick2015 \
+  trick13=/path/to/trick2013 \
+  > local/tmp/arpaka-reference-all.jsonl
 ```
 
-The oracle step must use the same corpus revisions and Ruby runtime as the
-comparison. The cache may also be compressed as `.xz`; the runner invokes
+The oracle step must use the same corpus revisions as the comparison. The Ruby that
+runs the comparison can be another one: a frontend generated from Ruby 4.1 is
+compared with the reference of Ruby 4.1 on Ruby 4.0 too.
+The cache may also be compressed as `.xz`; the runner invokes
 `xz -dc` when the path ends in `.xz`.
 
 ### Run the comparison
