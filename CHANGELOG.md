@@ -34,6 +34,10 @@
 - Fixed a warning about a binary regexp match that the parser printed for some
   non-ASCII identifiers, as in `あ -1`.
 - Fixed wrong ASTs:
+  - code in `#{...}` knows the same local variables as other code. `a -1` subtracts
+    after `a += 1`, in a block with the parameter `a` and after `/(?<a>x)/ =~ y`, and
+    calls `a` after a block that assigns `a`. This also fixes errors for valid code
+    such as `"#{f { |a| a /2 }}"`;
   - names that start with a non-ASCII upper or title case letter, such as `É`, are
     constants, and named captures such as `(?<あ>.)` are local variables;
   - `_1 -1` outside a block subtracts from `_1`;

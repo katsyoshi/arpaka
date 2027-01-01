@@ -513,10 +513,15 @@ class Builder
       parts = value.flat_map do |part|
         part.is_a?(AST::InterpolatedString) ? part.parts : [part]
       end
-      return AST::InterpolatedString.new(parts.freeze) if parts.any? { |part| !part.is_a?(String) }
+      return AST::InterpolatedString.new(without_empty(parts)) if parts.any? { |part| !part.is_a?(String) }
       value = parts.join
     end
     AST::StringLiteral.new(value.to_s)
+  end
+
+  # The text before an interpolation in `<<~` can consist of only the indentation.
+  def without_empty(parts)
+    parts.reject { |part| part.is_a?(String) && part.empty? }.freeze
   end
 
   def regexp(value, metadata = nil)
@@ -551,7 +556,7 @@ class Builder
   def xstring(value)
     if value.is_a?(Array)
       parts = value.flat_map { |part| part.is_a?(AST::InterpolatedString) ? part.parts : [part] }
-      return AST::XStringLiteral.new(parts.freeze) if parts.any? { |part| !part.is_a?(String) }
+      return AST::XStringLiteral.new(without_empty(parts)) if parts.any? { |part| !part.is_a?(String) }
 
       value = parts.join
     end

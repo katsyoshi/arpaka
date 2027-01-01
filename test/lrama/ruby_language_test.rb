@@ -2180,6 +2180,53 @@ class ArpakaTest < Test::Unit::TestCase
     end
   end
 
+  # The sources are given to the parser as they are, without interpolating them.
+  INTERPOLATED = [
+    # Assignments of every kind are known to what follows them.
+    "a = 1; a -1", "a += 1; a -1", "a ||= 1; a -1", "a, b = 1; b -1", "a = b = 1; b -1", "1 => a; a -1", "for a in b do a -1 end",
+    "begin; rescue => a; a -1; end", "a = 1; a [1]", "a = 1; a *b", "a = 1; a /2", "a = 1; a %(b)", "a = 1; a ? 1 : 2",
+    # Parameters and scopes.
+    "f { |a| a -1 }", "f { |a| a /2 }", "f { |a| }; a -1", "->(a) { a -1 }", "->(a) {}; a -1", "-> a { a *b }",
+    "def m(a) = a -1", "def m(a); a -1; end", "a = 1; def m; a -1; end", "a = 1; f { a -1 }", "f { a = 1 }; a -1",
+    "class A; a = 1; end; a -1", "f { it -1 }", "f { _1 -1 }",
+    # Named captures of a static regexp that is the left side of `=~`.
+    "/(?<あ>x)/ =~ y; あ -1", "/(?<é>x)/ =~ y; é -1", "%r{(?<foo>x)} =~ y; foo -1", "/(?'foo'x)/ =~ y; foo -1",
+    "/(?<foo>x)/; foo -1", "/(?<foo>x)/ === y; foo -1", "y =~ /(?<foo>x)/; foo -1", "x + /(?<foo>x)/ =~ y; foo -1",
+    "/(?<foo>x)\#{z}/ =~ y; foo -1", "/(?<foo>x)/ =~ f(foo -1)", "/(?<foo>x)/ =~ y && foo -1",
+    "foo -1 if /(?<foo>x)/ =~ y", "f { /(?<foo>x)/ =~ y }; foo -1", "f { |z| /(?<foo>x)/ =~ y; foo -1 }",
+    "def m; /(?<foo>x)/ =~ y; end; foo -1", "class A; %r{(?<foo>x)} =~ y; end; foo -1"
+  ].freeze
+
+  test "an interpolation knows the local variables that the parser knows" do
+    INTERPOLATED.each do |code|
+      [%("\#{#{code}}"), %(:"\#{#{code}}"), %(`\#{#{code}}`), %(/\#{#{code}}/), %(%Q{a\#{#{code}}b}), %(%W[a\#{#{code}}b c]),
+        %(%r{\#{#{code}}}), %({"\#{#{code}}": 1}), "<<A\n\#{#{code}}\nA\n", "<<~A\n  a\#{#{code}}\n b\nA\n",
+        %("\#{"\#{#{code}}"}"), %("\#{f { "\#{#{code}}" }}")].each { |source| assert_same_tree(source) }
+    end
+  end
+
+  test "code after an interpolation knows the local variables that it assigns" do
+    ["a = 1", "a += 1", "/(?<a>x)/ =~ y", "f { a = 1 }", '"#{a = 1}"'].each do |code|
+      [%("\#{#{code}}\#{a -1}"), %("\#{#{code}}"; a -1), %(f "\#{#{code}}", (a -1)), %(%W[\#{#{code}} \#{a -1}]),
+        "<<A\n\#{#{code}}\n\#{a -1}\nA\na -1\n", "<<A + (a -1)\n\#{#{code}}\nA\n", "f(<<A, <<~B)\n\#{#{code}}\nA\n  \#{a -1}\nB\n",
+        %(/\#{#{code}}\#{a -1}/), %("x" "\#{#{code}}" "\#{a -1}")].each { |source| assert_same_tree(source) }
+    end
+  end
+
+  # Ruby also knows these only at the end of the literal.
+  test "the end of a literal applies to the text before its interpolations" do
+    ["<<~A\n  \#{x}\n b\nA\n", "<<~A\n    a\#{x} b\n  \#{x}c\nA\n", "<<~A\n  \#{x}\n  \#{x}\nA\n", "<<~A\n  \#{x}\#@y\n\n b\nA\n",
+      "<<~A\n\t\#{x}\n    b\nA\n", "<<~A\n  a\\\n  \#{x}\n b\nA\n", "<<~A\n  \#{<<~B}\n    c\n   \#{x}\n  B\n a\nA\n", "<<~`A`\n  \#{x}\n  b\nA\n",
+      "/a\#{x}b/n", "/a\#{x}b/e", "/é\#{x}/u", "# encoding: binary\n/é\#{x}é/n", "{\"a\#{x}\": 1}", "x ? \"a\#{x}\": 1"].each { |source| assert_same_tree(source) }
+    ["/é\#{x}/n", "/\#{x}é/e", "/a\#{x}/z", "\"\#{x", "\"\#{x}", "<<A\n\#{x\nA\n", "<<A\n\#{x}\n", "%w[a", "%Q{\#{x}", "/\#{x}"].each do |source|
+      assert_raise(GeneratedRubyFrontend::LexerError, source) { GeneratedRubyFrontend.parse(source) }
+    end
+  end
+
+  def assert_same_tree(source)
+    assert_equal(RubyVMCompatibility.rubyvm(source), RubyVMCompatibility.arpaka(GeneratedRubyFrontend, source), source)
+  end
+
   test "identifiers that are not ASCII are read without warnings" do
     extend CapturedWarnings
     sources = ["あ -1", "é -1", "a.é -1", "_1 -1", "_9 -1", "_10 -1", "_1é -1", "# encoding: binary\né -1"]

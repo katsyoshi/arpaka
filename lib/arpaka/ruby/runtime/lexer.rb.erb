@@ -249,7 +249,7 @@ end
 class Lexer
   Error = LexerError
 
-  attr_reader :context, :filename, :source_encoding, :token_offsets
+  attr_reader :context, :filename, :source_encoding, :token_offsets, :brace_depth
 
   KEYWORDS = {
     "class" => :keyword_class, "module" => :keyword_module,
@@ -315,8 +315,6 @@ class Lexer
   BYTE_ORDER_MARK = "\xEF\xBB\xBF".b.freeze
   private_constant :BYTE_ORDER_MARK
 
-  attr_writer :nested
-
   # The text of a source is UTF-8, unless its magic comment asks for bytes.
   def source_encoding=(name)
     @source_encoding = name
@@ -347,8 +345,14 @@ class Lexer
     @pending = []
     @heredoc_resume = nil
     @class_superclass = false
+    # Only used without a parser, which knows the local variables.
     @local_variables = {}
-    @nested = false
+    # The literal that is read up to its next interpolation, and the lexer of that
+    # interpolation.
+    @literal = nil
+    @interpolation = nil
+    # The braces that are open in this interpolation. It is negative after its end.
+    @brace_depth = 0
     # Where comments and other ignored text end, by where they start.
     @ignored = {}
   end
@@ -375,7 +379,7 @@ class Lexer
 
   def each
     return enum_for(__method__) unless block_given?
-    until eof? && @pending.empty?
+    until finished?
       token = next_token
       yield token if token
     end
@@ -400,6 +404,15 @@ class Lexer
     line = @source.byteslice(0, offset).count("\n") + 1
     column = offset - (@source.byterindex("\n", offset) || -1) - 1
     fail!("invalid multibyte char (US-ASCII)", offset, line, column)
+  end
+
+  def finished?
+    eof? && !reading_literal?
+  end
+
+  # Whether the next token belongs to a literal.
+  def reading_literal?
+    !@pending.empty? || !@literal.nil?
   end
 
   def eof?
@@ -469,6 +482,7 @@ class Lexer
 
   def next_token
     @token_offsets = @heredoc_header_offsets = nil
+    read_literal_part if @pending.empty? && @literal
     unless @pending.empty?
       value = @pending.shift
       @token_offsets = value[2] if @track_offsets
@@ -545,7 +559,7 @@ class Lexer
   # Whether the token is the name in a symbol, or a name after `alias` or
   # `undef`. Keywords and operators have no meaning of their own there.
   def name?(token)
-    (@previous == :tSYMBEG || @pending.empty? && @context.names_expected.positive?) &&
+    (@previous == :tSYMBEG || !reading_literal? && @context.names_expected.positive?) &&
       ![nil, :tSYMBEG, :tSTRING_CONTENT, :tSTRING_DBEG, :tSTRING_END, :tGVAR, :tNTH_REF, "\n", ";"].include?(token)
   end
 
@@ -557,7 +571,7 @@ class Lexer
       @context.undef_list = true
     elsif @context.names_expected.positive? && @previous != :tSYMBEG && [:method_name, :tSYMBEG, :tGVAR].include?(token)
       @context.names_expected -= 1
-    elsif @context.undef_list && @pending.empty? && ![:method_name, :tSTRING_END].include?(token)
+    elsif @context.undef_list && !reading_literal? && ![:method_name, :tSTRING_END].include?(token)
       @context.names_expected = 1 if token == ","
       @context.undef_list = token == ","
     end
@@ -1187,48 +1201,129 @@ class Lexer
     if byte == 39 || byte == 34
       quote = byte
       advance
-      @pending = read_interpolated_quoted(quote, start)
-      @pending << [:tSTRING_END, nil]
+      start_literal(Literal.new(:quoted, start, quote))
     end
     [:tSYMBEG, nil]
   end
 
   def string_token(quote, start)
     advance
-    content_tokens = read_interpolated_quoted(quote, start)
-    label = byte == 58 && byte(1) != 58 && @context.ternary_depth.zero?
-    advance if label
-    terminator = label ? :tLABEL_END : :tSTRING_END
-    @pending = content_tokens
-    @pending << [terminator, nil]
+    start_literal(Literal.new(:string, start, quote))
     [quote == 96 ? :tXSTRING_BEG : :tSTRING_BEG, nil]
   end
 
-  def read_interpolated_quoted(quote, start)
-    return [[:tSTRING_CONTENT, read_quoted(quote, interpolate: false, start: start)]] if quote == 39
+  # A literal is read up to its next interpolation, whose tokens the parser takes
+  # before the rest is read: what follows can depend on the local variables that the
+  # interpolation assigns. Some values are known only at the end of the literal, as
+  # the encoding of a regexp and the indentation of a heredoc are. They are then
+  # applied to the strings in `contents`, which the parser already has.
+  class Literal
+    attr_reader :kind, :start, :closing, :opening, :mode, :contents
+    attr_accessor :position, :depth, :word_started, :interpolated, :heredoc
+
+    def initialize(kind, start, closing, opening: nil, mode: nil, position: nil)
+      @kind = kind
+      @start = start
+      @closing = closing
+      @opening = opening
+      @mode = mode
+      @position = position
+      @contents = []
+      @depth = 0
+      @word_started = false
+      @interpolated = false
+    end
+
+    # The delimiters that a backslash can escape.
+    def delimiters
+      [closing, opening || closing]
+    end
+  end
+
+  # The state of a heredoc between the parts of its body. `segments` has the parts
+  # of each string in `contents`, without the indentation removed.
+  Heredoc = Struct.new(:delimiter, :indent, :squiggly, :raw, :header, :line_end, :width, :continued, :inside_line,
+    :segments)
+  private_constant :Literal, :Heredoc
+
+  def start_literal(literal)
+    @literal = literal
+    read_literal_part
+  end
+
+  # Queues the next tokens of the literal: the content up to an interpolation or the
+  # end, or the next token of the interpolation.
+  def read_literal_part
+    literal = @literal
+    return read_interpolation_token if @interpolation
+
+    @pending = case literal.kind
+    when :quoted, :string then read_quoted_part(literal)
+    when :regexp then read_regexp_part(literal)
+    when :delimited then read_delimited_part(literal)
+    when :words then read_words_part(literal)
+    when :heredoc then read_heredoc_part(literal)
+    end
+  rescue Encoding::CompatibilityError
+    fail!("incompatible encodings in a literal", literal.start)
+  end
+
+  # Appends the content before an interpolation or the end of the literal.
+  def add_content(tokens, literal, content, offsets = nil)
+    literal.contents << content
+    tokens << (offsets ? [:tSTRING_CONTENT, content, offsets] : [:tSTRING_CONTENT, content])
+  end
+
+  # A literal without any content has an empty string.
+  def add_last_content(tokens, literal, content)
+    add_content(tokens, literal, content) if !content.empty? || literal.contents.empty? && !literal.interpolated
+  end
+
+  # The first token has the range up to an interpolation, and so the last one
+  # completes the range of the literal. A heredoc has the range of its header.
+  def end_literal(tokens, name, value = nil)
+    offsets = [@index - 1, @index] if @literal.interpolated && !@literal.heredoc
+    @literal = nil
+    tokens << (offsets ? [name, value, offsets] : [name, value])
+  end
+
+  def read_quoted_part(literal)
+    return read_raw_quoted(literal) if literal.closing == 39
+
     content = source_string
     tokens = []
     until eof?
       value = byte
-      if value == quote
+      if value == literal.closing
         advance
-        tokens << [:tSTRING_CONTENT, content] if tokens.empty? || !content.empty?
-        return tokens
+        add_last_content(tokens, literal, content)
+        return end_quoted(tokens, literal)
       elsif value == 92
-        content << escape_sequence(start, mode: :double, quote: quote)
+        content << escape_sequence(literal.start, mode: :double, quote: literal.closing)
       elsif value == 35 && byte(1) == 123
-        tokens << [:tSTRING_CONTENT, content] unless content.empty?
-        content = source_string
-        tokens.concat(braced_interpolation_tokens(start))
+        add_content(tokens, literal, content) unless content.empty?
+        return open_interpolation(tokens, literal)
       elsif value == 35 && (length = shorthand_interpolation_length)
-        tokens << [:tSTRING_CONTENT, content] unless content.empty?
+        add_content(tokens, literal, content) unless content.empty?
         content = source_string
-        tokens.concat(shorthand_interpolation_tokens(start, length))
+        add_shorthand_interpolation(tokens, literal, length)
       else
-        append_source_characters(content, quote)
+        append_source_characters(content, literal.closing)
       end
     end
-    fail!("unterminated literal", start)
+    fail!("unterminated literal", literal.start)
+  end
+
+  def read_raw_quoted(literal)
+    content = read_quoted(39, interpolate: false, start: literal.start)
+    end_quoted([[:tSTRING_CONTENT, content]], literal)
+  end
+
+  # A string before a colon is a label.
+  def end_quoted(tokens, literal)
+    label = literal.kind == :string && byte == 58 && byte(1) != 58 && @context.ternary_depth.zero?
+    advance if label
+    end_literal(tokens, label ? :tLABEL_END : :tSTRING_END)
   end
 
   def read_quoted(quote, interpolate:, start:)
@@ -1432,18 +1527,16 @@ class Lexer
     if @context.begin_expression || spaced_argument?(start) && byte(1) != 61
       position = source_position
       advance
-      value, metadata = read_regexp(start, position)
-      content = value.is_a?(Array) ? value : [[:tSTRING_CONTENT, value]]
-      @pending = content + [[:tREGEXP_END, metadata]]
+      start_literal(Literal.new(:regexp, start, 47, position: position))
       return [:tREGEXP_BEG, nil]
     end
     operator_or_punctuation(start)
   end
 
-  def read_regexp(start, position)
+  def read_regexp_part(literal)
+    start = literal.start
     result = +""
     tokens = []
-    interpolated = false
     # As in Ruby, `/` ends the literal in a character class too.
     until eof?
       value = byte
@@ -1463,26 +1556,16 @@ class Lexer
         result << byte.chr
         advance
       elsif value == 35 && byte(1) == 123
-        tokens << [:tSTRING_CONTENT, result.dup.force_encoding(@source_encoding)] unless result.empty?
-        result = +""
-        interpolated = true
-        tokens.concat(braced_interpolation_tokens(start))
+        add_content(tokens, literal, result.force_encoding(@source_encoding)) unless result.empty?
+        return open_interpolation(tokens, literal)
       elsif value == 35 && (length = shorthand_interpolation_length)
-        tokens << [:tSTRING_CONTENT, result.dup.force_encoding(@source_encoding)] unless result.empty?
+        add_content(tokens, literal, result.force_encoding(@source_encoding)) unless result.empty?
         result = +""
-        interpolated = true
-        tokens.concat(shorthand_interpolation_tokens(start, length))
+        add_shorthand_interpolation(tokens, literal, length)
       elsif value == 47
         advance
-        metadata = read_regexp_options(position)
-        result.scan(/\(\?<((?:[a-z_]|[^\x00-\x7F])(?:\w|[^\x00-\x7F])*)>/) do
-          name = Regexp.last_match(1)
-          @local_variables[name.to_sym] = true unless Lexer.constant_name?(name)
-        end
-        result.force_encoding(@source_encoding)
-        tokens << [:tSTRING_CONTENT, result] unless result.empty?
-        force_regexp_encoding(tokens, metadata, start)
-        return [interpolated ? tokens : result, metadata]
+        add_last_content(tokens, literal, result.force_encoding(@source_encoding))
+        return end_regexp(tokens, literal)
       elsif crlf?
         result << source_character
       else
@@ -1491,6 +1574,12 @@ class Lexer
       end
     end
     fail!("unterminated regexp", start)
+  end
+
+  def end_regexp(tokens, literal)
+    metadata = read_regexp_options(literal.position)
+    force_regexp_encoding(literal, metadata)
+    end_literal(tokens, :tREGEXP_END, metadata)
   end
 
   def control_escape?
@@ -1502,14 +1591,14 @@ class Lexer
     format("\\x%02X", escape_sequence(start).getbyte(0))
   end
 
-  def force_regexp_encoding(tokens, metadata, start)
+  def force_regexp_encoding(literal, metadata)
     encoding = metadata[:encoding]
     # `e`, `s` and `u` are checked even if `n` follows them. The builder compiles a
     # static pattern, which finds its errors with `n` alone.
     checked = metadata[:code]
-    checked ||= encoding if encoding == Encoding::US_ASCII.name && tokens.any? { |name, _| name == :tSTRING_DBEG }
-    check_regexp_encoding(tokens, checked, start) if checked
-    if tokens.any? { |name, _| name == :tSTRING_DBEG }
+    checked ||= encoding if encoding == Encoding::US_ASCII.name && literal.interpolated
+    check_regexp_encoding(literal, checked) if checked
+    if literal.interpolated
       encoding ||= @source_encoding if @source_encoding == Encoding::US_ASCII.name
     else
       return unless encoding == Encoding::US_ASCII.name
@@ -1517,29 +1606,18 @@ class Lexer
     return unless encoding
 
     encoding = Encoding::BINARY if encoding == Encoding::US_ASCII.name
-
-    depth = 0
-    tokens.each do |name, value|
-      depth += 1 if name == :tSTRING_DBEG
-      depth -= 1 if name == :tSTRING_DEND
-      value.force_encoding(encoding) if name == :tSTRING_CONTENT && depth.zero?
-    end
+    literal.contents.each { |content| content.force_encoding(encoding) }
   end
 
   # `/é/e` and `/é#{x}/n` in a UTF-8 source. The pattern keeps the bytes of the source, so it
   # can only take another encoding if it is ASCII.
-  def check_regexp_encoding(tokens, encoding, start)
+  def check_regexp_encoding(literal, encoding)
     return if encoding == @source_encoding || encoding == Encoding::US_ASCII.name && @source_encoding == Encoding::BINARY.name
 
-    depth = 0
-    tokens.each do |name, value|
-      depth += 1 if name == :tSTRING_DBEG
-      depth -= 1 if name == :tSTRING_DEND
-      next unless name == :tSTRING_CONTENT && depth.zero? && !value.ascii_only?
+    return if literal.contents.all?(&:ascii_only?)
 
-      option = { "US-ASCII" => "n", "EUC-JP" => "e", "Windows-31J" => "s", "UTF-8" => "u" }.fetch(encoding)
-      fail!("regexp encoding option '#{option}' differs from source encoding '#{@source_encoding}'", start)
-    end
+    option = { "US-ASCII" => "n", "EUC-JP" => "e", "Windows-31J" => "s", "UTF-8" => "u" }.fetch(encoding)
+    fail!("regexp encoding option '#{option}' differs from source encoding '#{@source_encoding}'", literal.start)
   end
 
   # `position` is the start of the literal, for errors in the pattern.
@@ -1593,83 +1671,71 @@ class Lexer
     closing = { 40 => 41, 91 => 93, 123 => 125, 60 => 62 }.fetch(delimiter, delimiter)
     interpolate = [81, 87, 73, 114, 120, 88].include?(kind)
     word_literal = [119, 87, 105, 73].include?(kind)
-    content = if word_literal
-      read_word_delimited(closing, delimiter, start, interpolate: interpolate)
-    elsif interpolate
-      mode = kind == 114 ? :regexp : :double
-      read_interpolated_delimited(closing, start, mode: mode, delimiters: [closing, delimiter])
-    else
-      read_delimited(closing, start, mode: :percent_q, delimiters: [closing, delimiter])
-    end
-    if kind == 114
-      regexp_metadata = read_regexp_options(position)
-      force_regexp_encoding(content, regexp_metadata, start)
-    end
     token = { 113 => :tSTRING_BEG, 81 => :tSTRING_BEG, 87 => :tWORDS_BEG, 119 => :tWORDS_BEG,
               73 => :tSYMBOLS_BEG, 105 => :tSYMBOLS_BEG, 114 => :tREGEXP_BEG,
               115 => :tSYMBEG, 120 => :tXSTRING_BEG, 88 => :tXSTRING_BEG }.fetch(kind)
-    terminator = kind == 114 ? :tREGEXP_END : :tSTRING_END
-    @pending = if word_literal
-      content + [[terminator, nil]]
-    elsif content.is_a?(Array)
-      content + [[terminator, regexp_metadata]]
+    opening = delimiter unless delimiter == closing
+    if word_literal
+      start_literal(Literal.new(:words, start, closing, opening: opening, mode: interpolate ? :word_double : :word))
+    elsif interpolate
+      mode = kind == 114 ? :regexp : :double
+      start_literal(Literal.new(:delimited, start, closing, opening: opening, mode: mode, position: position))
     else
-      [[:tSTRING_CONTENT, content], [terminator, regexp_metadata]]
+      content = read_delimited(closing, start, mode: :percent_q, delimiters: [closing, delimiter])
+      @pending = [[:tSTRING_CONTENT, content], [:tSTRING_END, nil]]
     end
     [token, nil]
   end
 
-  def read_word_delimited(closing, opening, start, interpolate:)
-    tokens = [[" ", nil]]
+  def read_words_part(literal)
+    interpolate = literal.mode == :word_double
+    # The list starts with a separator.
+    tokens = literal.contents.empty? && !literal.interpolated ? [[" ", nil]] : []
     content = source_string
     content_start = @index
-    word_started = false
-    depth = 0
-    paired_opening = opening unless opening == closing
-    mode = interpolate ? :word_double : :word
     flush_content = lambda do
       unless content.empty?
-        tokens << [:tSTRING_CONTENT, content, [content_start, @index]]
+        add_content(tokens, literal, content, [content_start, @index])
         content = source_string
       end
     end
     flush_word = lambda do
       flush_content.call
-      if word_started
+      if literal.word_started
         tokens << [" ", nil]
-        word_started = false
+        literal.word_started = false
       end
     end
 
     until eof?
       value = byte
       content_start = @index if content.empty?
-      if value == 92 && closing != 92
-        content << escape_sequence(start, mode: mode, delimiters: [closing, opening])
-        word_started = true
+      if value == 92 && literal.closing != 92
+        content << escape_sequence(literal.start, mode: literal.mode, delimiters: literal.delimiters)
+        literal.word_started = true
       elsif value == 35 && interpolate && byte(1) == 123
         flush_content.call
-        word_started = true
-        tokens.concat(braced_interpolation_tokens(start))
+        literal.word_started = true
+        return open_interpolation(tokens, literal)
       elsif interpolate && (length = shorthand_interpolation_length)
         flush_content.call
-        word_started = true
-        tokens.concat(shorthand_interpolation_tokens(start, length))
-      elsif value == closing && depth.zero?
+        literal.word_started = true
+        add_shorthand_interpolation(tokens, literal, length)
+      elsif value == literal.closing && literal.depth.zero?
         flush_word.call
         advance
-        return tokens
+        return end_literal(tokens, :tSTRING_END)
       elsif whitespace_byte?(value)
         flush_word.call
         advance
       else
-        depth += 1 if value == paired_opening
-        depth -= 1 if value == closing && depth.positive?
+        literal.depth += 1 if value == literal.opening
+        literal.depth -= 1 if value == literal.closing && literal.depth.positive?
         content << source_character
-        word_started = true
+        literal.word_started = true
       end
     end
-    fail!("unterminated percent literal", start)
+    fail!("unterminated percent literal", literal.start)
   end
 
   def read_delimited(closing, start, mode:, delimiters:)
@@ -1692,57 +1758,48 @@ class Lexer
     fail!("unterminated percent literal", start)
   end
 
-  def read_interpolated_delimited(closing, start, mode:, delimiters:)
+  def read_delimited_part(literal)
+    start = literal.start
+    closing = literal.closing
     result = source_string
     tokens = []
-    depth = 0
-    opening = delimiters.last unless delimiters.last == closing
     until eof?
       value = byte
       if value == 92 && closing != 92
-        result << if mode == :regexp && control_escape?
+        result << if literal.mode == :regexp && control_escape?
           regexp_control_escape(start)
         else
-          escape_sequence(start, mode: mode, delimiters: delimiters)
+          escape_sequence(start, mode: literal.mode, delimiters: literal.delimiters)
         end
       elsif value == 35 && byte(1) == 123
-        tokens << [:tSTRING_CONTENT, result] unless result.empty?
-        result = source_string
-        tokens.concat(braced_interpolation_tokens(start))
+        add_content(tokens, literal, result) unless result.empty?
+        return open_interpolation(tokens, literal)
       elsif (length = shorthand_interpolation_length)
-        tokens << [:tSTRING_CONTENT, result] unless result.empty?
+        add_content(tokens, literal, result) unless result.empty?
         result = source_string
-        tokens.concat(shorthand_interpolation_tokens(start, length))
-      elsif value == closing && depth.zero?
+        add_shorthand_interpolation(tokens, literal, length)
+      elsif value == closing && literal.depth.zero?
         advance
-        tokens << [:tSTRING_CONTENT, result] if tokens.empty? || !result.empty?
-        return tokens
+        add_last_content(tokens, literal, result)
+        return literal.mode == :regexp ? end_regexp(tokens, literal) : end_literal(tokens, :tSTRING_END)
       else
-        depth += 1 if value == opening
-        depth -= 1 if value == closing && depth.positive?
-        append_source_characters(result, closing, opening)
+        literal.depth += 1 if value == literal.opening
+        literal.depth -= 1 if value == closing && literal.depth.positive?
+        append_source_characters(result, closing, literal.opening)
       end
     end
     fail!("unterminated percent literal", start)
   end
 
-  def braced_interpolation_tokens(start)
+  # Starts the lexer of `#{...}`, which reads the same source with its own context.
+  def open_interpolation(tokens, literal)
+    literal.interpolated = true
     opening = [@index, @index + 2]
     advance(2)
-    lexer = nested_lexer
-    tokens = lexer.send(:read_interpolation_tokens)
-    fail!("unterminated string interpolation", start) unless tokens
-
-    @index, @line, @column, @heredoc_resume = lexer.send(:position)
-    [[:tSTRING_DBEG, nil, opening], *tokens, [:tSTRING_DEND, nil, [@index - 1, @index]]]
-  end
-
-  # Reads the same source from the current position with its own context.
-  def nested_lexer
-    lexer = self.class.new("", filename: @filename, track_offsets: @track_offsets, fragment: true)
-    lexer.context.local_scope = @context.local_scope
-    lexer.send(:nest, @source, @source_encoding, position, @nested ? @local_variables : {}, @ignored)
-    lexer
+    @interpolation = self.class.new("", filename: @filename, track_offsets: @track_offsets, fragment: true)
+    @interpolation.context.local_scope = @context.local_scope
+    @interpolation.send(:nest, @source, @source_encoding, position, @local_variables, @ignored)
+    tokens << [:tSTRING_DBEG, nil, opening]
   end
 
   def nest(source, encoding, position, local_variables, ignored)
@@ -1751,34 +1808,49 @@ class Lexer
     self.source_encoding = encoding
     @index, @line, @column, @heredoc_resume = position
     @local_variables = local_variables
-    @nested = true
   end
 
   def position
     [@index, @line, @column, @heredoc_resume]
   end
 
-  # Tokens up to the brace that closes the interpolation, or nil without one.
-  def read_interpolation_tokens
-    tokens = []
-    depth = 0
-    until eof? && @pending.empty?
+  # Queues one token of the interpolation. The literal goes on after its brace.
+  def read_interpolation_token
+    token = @interpolation.send(:next_interpolation_token)
+    fail!("unterminated string interpolation", @literal.start) unless token
+
+    # A token can also be the brace of an interpolation inside this one.
+    if @interpolation.brace_depth.negative?
+      @index, @line, @column, @heredoc_resume = @interpolation.send(:position)
+      @interpolation = nil
+    end
+    @pending << token
+  end
+
+  # The next token of an interpolation, whose closing brace is `tSTRING_DEND`, or
+  # nil at the end of the source.
+  def next_interpolation_token
+    until finished?
       name, value = next_token
       next unless name
 
       if ["{", :tLBRACE, :tLBRACE_ARG, :tLAMBEG].include?(name)
-        depth += 1
+        @brace_depth += 1
       elsif name == "}"
-        return tokens if depth.zero?
-
-        depth -= 1
+        @brace_depth -= 1
+        return [:tSTRING_DEND, nil, [@index - 1, @index]] if @brace_depth.negative?
       end
       name = ";" if name == "\n"
-      tokens << (@track_offsets && @token_offsets ? [name, value, @token_offsets] : [name, value])
+      return @track_offsets && @token_offsets ? [name, value, @token_offsets] : [name, value]
     end
   end
 
-  def shorthand_interpolation_tokens(start, length)
+  def add_shorthand_interpolation(tokens, literal, length)
+    literal.interpolated = true
+    tokens.concat(shorthand_interpolation_tokens(length))
+  end
+
+  def shorthand_interpolation_tokens(length)
     offset = @index + 1
     line = @line
     expression = @source.byteslice(offset, length).force_encoding(Encoding::UTF_8)
@@ -1790,8 +1862,6 @@ class Lexer
   def interpolated_expression_tokens(expression, offset, line)
     lexer = self.class.new(expression, filename: @filename, initial_line: line, track_offsets: @track_offsets,
       fragment: true)
-    lexer.context.local_scope = @context.local_scope
-    lexer.nested = true
     tokens = []
     lexer.each do |token|
       next if token[0] == 0
@@ -1896,48 +1966,81 @@ class Lexer
     end
     # RubyVM locates a heredoc at its header, not at its body.
     @heredoc_header_offsets = [start, @index, :heredoc] if @track_offsets
-    content_tokens = read_pending_heredoc_body(delimiter, start, indent: indent, squiggly: squiggly, raw: quote == 39)
-    @pending = content_tokens + [[:tSTRING_END, nil]]
+    literal = Literal.new(:heredoc, start, nil)
+    literal.heredoc = Heredoc.new(delimiter: delimiter, indent: indent, squiggly: squiggly, raw: quote == 39,
+      width: Float::INFINITY, segments: [])
+    enter_heredoc_body(literal)
+    start_literal(literal)
     [quote == 96 ? :tXSTRING_BEG : :tSTRING_BEG, nil]
   end
 
-  # Reads the body from the lines below and returns to the end of the header, so
-  # that the rest of the line is lexed as usual.
-  def read_pending_heredoc_body(delimiter, start, **options)
-    header = [@index, @line, @column]
-    line_end = @source.index("\n", @index)
-    fail!("unterminated heredoc", start) unless line_end
+  # The body is in the lines below. After it, the rest of the header is lexed as usual.
+  def enter_heredoc_body(literal)
+    heredoc = literal.heredoc
+    heredoc.header = [@index, @line, @column]
+    heredoc.line_end = @source.index("\n", @index)
+    fail!("unterminated heredoc", literal.start) unless heredoc.line_end
 
-    @index, @line = @heredoc_resume ? @heredoc_resume.drop(1) : [line_end + 1, @line + 1]
+    @index, @line = @heredoc_resume ? @heredoc_resume.drop(1) : [heredoc.line_end + 1, @line + 1]
     @column = 0
     @heredoc_resume = nil
-    tokens = read_heredoc_body(delimiter, start, **options)
-    @heredoc_resume = [line_end, @index, @line]
-    @index, @line, @column = header
-    tokens
+  end
+
+  def leave_heredoc_body(heredoc)
+    @heredoc_resume = [heredoc.line_end, @index, @line]
+    @index, @line, @column = heredoc.header
   end
 
   # A line that follows a backslash at the end of a line is not the terminator.
   # `<<~` removes the smallest indentation, which is known only at the end, so that
   # the blanks at the start of each line are separate parts until then.
-  def read_heredoc_body(delimiter, start, indent:, squiggly:, raw:)
+  def read_heredoc_part(literal)
+    heredoc = literal.heredoc
     parts = []
-    width = Float::INFINITY
-    continued = false
+    tokens = []
     loop do
-      fail!("unterminated heredoc", start) if eof?
-      break if !continued && skip_heredoc_terminator(delimiter, indent)
+      unless heredoc.inside_line
+        fail!("unterminated heredoc", literal.start) if eof?
+        break if !heredoc.continued && skip_heredoc_terminator(heredoc.delimiter, heredoc.indent)
 
-      if squiggly
-        length, column = leading_blanks(@index)
-        parts << [:blanks, @source.byteslice(@index, length)]
-        move_to(@index + length)
-        # Lines of only blanks do not count. Without other lines they become empty.
-        width = [width, column].min unless byte == 10 || crlf?
+        if heredoc.squiggly
+          length, column = leading_blanks(@index)
+          parts << [:blanks, @source.byteslice(@index, length)]
+          move_to(@index + length)
+          # Lines of only blanks do not count. Without other lines they become empty.
+          heredoc.width = [heredoc.width, column].min unless byte == 10 || crlf?
+        end
       end
-      continued = raw ? read_raw_heredoc_line(parts) : read_heredoc_line(parts, start)
+      heredoc.continued = false
+      if heredoc.raw
+        read_raw_heredoc_line(parts)
+      elsif read_heredoc_line(parts, tokens, literal) == :interpolation
+        heredoc.inside_line = true
+        return open_interpolation(tokens, literal)
+      else
+        heredoc.inside_line = false
+      end
     end
-    join_heredoc_parts(parts, width, raw)
+    add_heredoc_content(parts, tokens, literal)
+    remove_indentation(literal) if heredoc.squiggly
+    leave_heredoc_body(heredoc)
+    end_literal(tokens, :tSTRING_END)
+  end
+
+  def add_heredoc_content(parts, tokens, literal)
+    heredoc = literal.heredoc
+    content = join_heredoc_parts(parts, 0, heredoc.raw)
+    return if content.empty? && !heredoc.raw
+
+    heredoc.segments << parts.dup
+    add_content(tokens, literal, content)
+  end
+
+  def remove_indentation(literal)
+    heredoc = literal.heredoc
+    literal.contents.zip(heredoc.segments) do |content, parts|
+      content.replace(join_heredoc_parts(parts, heredoc.width, heredoc.raw))
+    end
   end
 
   def skip_heredoc_terminator(delimiter, indent)
@@ -1960,50 +2063,42 @@ class Lexer
     line = @source.byteslice(line_start, @index - line_start).delete_suffix("\r")
     parts << [:text, line << "\n"]
     advance unless eof?
-    false
   end
 
-  # Returns whether a backslash continues the line.
-  def read_heredoc_line(parts, start)
+  # Reads up to the end of the line or an interpolation, which is the result then.
+  def read_heredoc_line(parts, tokens, literal)
     until eof?
       value = byte
       if value == 92
         continued = escaped_line_break?
-        parts << [:text, escape_sequence(start, mode: :double)]
-        return true if continued
+        parts << [:text, escape_sequence(literal.start, mode: :double)]
+        return literal.heredoc.continued = true if continued
       elsif value == 35 && byte(1) == 123
-        parts.concat(braced_interpolation_tokens(start))
+        add_heredoc_content(parts, tokens, literal)
+        return :interpolation
       elsif value == 35 && (length = shorthand_interpolation_length)
-        parts.concat(shorthand_interpolation_tokens(start, length))
+        add_heredoc_content(parts, tokens, literal)
+        parts.clear
+        add_shorthand_interpolation(tokens, literal, length)
       else
         line_end = value == 10 || crlf?
         text = source_string
         append_source_characters(text)
         parts << [:text, text]
-        return false if line_end
+        return if line_end
       end
     end
-    false
   end
 
   def join_heredoc_parts(parts, width, raw)
-    tokens = []
-    literal = source_string
-    parts.each do |part|
-      case part.first
-      when :blanks
-        literal << part.last.byteslice(leading_blanks(0, part.last, width).first..)
-      when :text
-        # Raw lines are bytes. The encoding of other parts depends on their escapes.
-        literal << (raw ? part.last.force_encoding(@source_encoding) : part.last)
+    parts.each_with_object(source_string) do |(kind, text), content|
+      content << if kind == :blanks
+        text.byteslice(leading_blanks(0, text, width).first..)
       else
-        tokens << [:tSTRING_CONTENT, literal] unless literal.empty?
-        literal = source_string
-        tokens << part
+        # Raw lines are bytes. The encoding of other parts depends on their escapes.
+        raw ? text.force_encoding(@source_encoding) : text
       end
     end
-    tokens << [:tSTRING_CONTENT, literal] if raw || !literal.empty?
-    tokens
   end
 
   # The bytes and columns of the blanks at a position, up to a column. A tab goes to
@@ -2110,8 +2205,6 @@ class Lexer
       return [:tSTAR, nil]
     elsif value == "&" && (@context.begin_expression || spaced_argument?(start))
       return [:tAMPER, nil]
-    elsif value == "=" && @nested && @previous == :tIDENTIFIER
-      @local_variables[@previous_value] = true
     elsif value == "?" && !@context.begin_expression
       @context.ternary_depth += 1
     elsif value == ":" && @context.ternary_depth.positive?
@@ -2138,13 +2231,9 @@ class Lexer
     !@previous_value.to_s.match?(/\A_[1-9]\z/) && !local_variable?(@previous_value)
   end
 
-  # The parser knows the local variables, but an interpolation is read at once
-  # before the parser sees its assignments.
   def local_variable?(name)
     scope = @context.local_scope
-    return @local_variables.key?(name) if scope.nil?
-
-    scope.local?(name) || (@nested && @local_variables.key?(name))
+    scope ? scope.local?(name) : @local_variables.key?(name)
   end
 
   # An operator that touches only its operand, as in `foo *bar`.

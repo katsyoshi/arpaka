@@ -47,6 +47,8 @@ regular expressions, percent literals, heredocs, escapes, and context-sensitive
 token boundaries. Ruby decides some tokens by what the parser has seen: `foo -1`
 subtracts only when `foo` is a local variable. The Lexer therefore runs in step
 with the parser and asks the AST builder for the local variables in scope.
+The parser takes the tokens of an interpolation one at a time, before the rest of the
+literal is read, since `a -1` depends on the local variables that it knows then.
 
 ## Responsibilities
 
