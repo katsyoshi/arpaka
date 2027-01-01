@@ -41,6 +41,7 @@ class Builder
     @locations = locations
     @modifier_nodes = {}.compare_by_identity
     @begin_bodies = {}.compare_by_identity
+    @parenthesized_regexps = {}.compare_by_identity
     @pattern_matches = {}.compare_by_identity
     @keyword_arguments = []
     @pattern_variables = []
@@ -156,7 +157,7 @@ class Builder
     value(left)
     # `a or return` is valid.
     value(right) unless LOGICAL_OPERATORS.include?(operator)
-    declare_named_captures(left) if operator == :=~ && left.is_a?(AST::RegexpLiteral)
+    declare_named_captures(left) if operator == :=~ && left.is_a?(AST::RegexpLiteral) && !@parenthesized_regexps.key?(left)
     AST::Binary.new(operator, left, right)
   end
 
@@ -1026,8 +1027,11 @@ class Builder
     AST::If.new(condition, then_body, else_body)
   end
 
-  def parentheses(statements, rule_id)
+  # `argument` is for the parentheses of `f (a)`.
+  def parentheses(statements, argument: false)
     if statements.length == 1
+      # `(/(?<name>.)/) =~ value` assigns nothing, but `f (/(?<name>.)/) =~ value` does.
+      @parenthesized_regexps[statements.first] = true if !argument && statements.first.is_a?(AST::RegexpLiteral)
       # `(begin; a; end) while b` checks the condition first.
       @begin_bodies.delete(statements.first)
       return statements.first

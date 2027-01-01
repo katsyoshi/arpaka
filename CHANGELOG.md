@@ -38,6 +38,9 @@
     after `a += 1`, in a block with the parameter `a` and after `/(?<a>x)/ =~ y`, and
     calls `a` after a block that assigns `a`. This also fixes errors for valid code
     such as `"#{f { |a| a /2 }}"`;
+  - after `/(?<name>x)/ =~ y`, `name -1` also subtracts for non-ASCII names,
+    `%r{...}` and `(?'name'...)` inside `#{...}`. `(/(?<name>x)/) =~ y` declares no
+    variable;
   - names that start with a non-ASCII upper or title case letter, such as `É`, are
     constants, and named captures such as `(?<あ>.)` are local variables;
   - `_1 -1` outside a block subtracts from `_1`;

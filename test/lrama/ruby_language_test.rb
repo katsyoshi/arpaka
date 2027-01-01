@@ -2227,6 +2227,67 @@ class ArpakaTest < Test::Unit::TestCase
     assert_equal(RubyVMCompatibility.rubyvm(source), RubyVMCompatibility.arpaka(GeneratedRubyFrontend, source), source)
   end
 
+  test "named captures of a match in an interpolation are local variables" do
+    [
+      %q("#{/(?<あ>x)/ =~ y; あ -1}"), %q("#{/(?<é>x)/ =~ y; é -1}"), %q("#{%r{(?<foo>x)} =~ y; foo -1}"),
+      %q("#{/(?'foo'x)/ =~ y; foo -1}"), %q("#{%r[(?<foo>x)] =~ y; foo -1}"), %q("#{/(?<é>x)/u =~ y; é -1}"),
+      %q("#{/(?<foo>x)/o =~ y; foo -1}"), %q("#{/(?x) (?<foo>x)/ =~ y; foo -1}"),
+      "# encoding: binary\n\"\#{/(?<é>x)/ =~ y; é -1}\"",
+      %q("#{/(?<a>x)(?<b>y)/ =~ z; a -1; b -1}"), %q("#{x && /(?<foo>x)/ =~ y; foo -1}"),
+      %q("#{z = /(?<foo>x)/ =~ y; foo -1}"), %q("#{not /(?<foo>x)/ =~ y; foo -1}"), %q("#{f /(?<foo>x)/ =~ y; foo -1}"),
+      %q("#{f(1, /(?<foo>x)/ =~ y, foo -1)}"), %q("#{[/(?<foo>x)/ =~ y, foo -1]}"), %q("#{(/(?<foo>x)/ =~ y); foo -1}"),
+      %q("#{x { |a| /(?<foo>x)/ =~ y; foo -1 }}"), %q("#{x do |a, b = 1| /(?<foo>x)/ =~ y; foo -1 end}"),
+      %q("#{/(?<foo>x)/ =~ y && foo -1}"), %q("#{/(?<foo>x)/ =~ y ? foo -1 : 0}"), %q("#{1 ? /(?<foo>x)/ =~ y : foo -1}"),
+      %q("#{if /(?<foo>x)/ =~ y then foo -1 end}"), %q("#{case /(?<foo>x)/ =~ y when foo -1 then 1 end}"),
+      %q("#{while /(?<foo>x)/ =~ y do foo -1 end}"), %q("#{foo -1 if /(?<foo>x)/ =~ y}"),
+      %q("#{for a in /(?<foo>x)/ =~ y do foo -1 end}"), %q("#{begin; f; rescue /(?<foo>x)/ =~ y; foo -1; end}"),
+      %q("#{def m() /(?<foo>x)/ =~ y; foo -1; end}"), %q("#{def self.m(a) /(?<foo>x)/ =~ y; foo -1; end}"),
+      %q("#{class C < /(?<foo>x)/ =~ y; end; foo -1}"), %q("#{class A::C < /(?<foo>x)/ =~ y; end; foo -1}"),
+      %q("#{class << /(?<foo>x)/ =~ y && foo -1; end}"), %q("#{class C; a < /(?<foo>x)/ =~ y; foo -1; end}"),
+      %q("#{x { |a = proc { |b| b }| /(?<foo>x)/ =~ y; foo -1 }}"),
+      %q("#{x do |a = proc { || 1 }| /(?<foo>x)/ =~ y; foo -1 end}"),
+      # A match in a later string is not one of an earlier literal.
+      %q("#{%r{(?<foo>x)}; "#{/bar/ =~ y}"; foo -1}"), %q("#{/(?<foo>x)/; %W[#{/bar/ =~ y}]; foo -1}"),
+      %q("#{f /(?<foo>x)/ =~ y do foo -1 end}"), %q("#{a.f 1, /(?<foo>x)/ =~ y.z do |b| foo -1 end}"),
+      %q("#{/(?<foo>x)/ =~ a.map do foo -1 end}"), %q("#{/(?<foo>x)/ =~ (g x do foo -1 end)}"),
+      %q("#{/(?<foo>x)/ =~ y rescue foo -1}"), "\"\#{/(?<foo>x)/ =~\n# c\ny\nfoo -1}\"",
+      # The names are assigned after the right side.
+      %q("#{/(?<foo>x)/ =~ f(foo -1)}"), %q("#{/(?<foo>x)/ =~ f(y) + (foo -1)}"), %q("#{/(?<foo>x)/ =~ "#{foo -1}"}"),
+      %q("#{/(?<foo>x)/ =~ (/(?<bar>y)/ =~ z; bar -1); foo -1; bar -1}"),
+      # Other interpolations of the literal see the names.
+      %q("#{/(?<foo>x)/ =~ y}#{foo -1}"), %q(%W[#{/(?<foo>x)/ =~ y} #{foo -1}]), "<<A\n\#{/(?<foo>x)/ =~ y}\n\#{foo -1}\nA\n",
+      %q("#{"#{/(?<foo>x)/ =~ y; foo -1}"}"), %q(:"#{/(?<foo>x)/ =~ y; foo -1}"),
+      # Only a static literal that is the whole left side of `=~` assigns them.
+      %q("#{/(?<foo>x)/; foo -1}"), %q("#{/(?<foo>x)/ === y; foo -1}"), %q("#{y =~ /(?<foo>x)/; foo -1}"),
+      %q("#{x + /(?<foo>x)/ =~ y; foo -1}"), %q("#{a | /(?<foo>x)/ =~ y; foo -1}"), %q("#{a << /(?<foo>x)/ =~ y; foo -1}"),
+      %q("#{a > /(?<foo>x)/ =~ y; foo -1}"), %q("#{-/(?<foo>x)/ =~ y; foo -1}"), %q("#{/(?<foo>x)/.source =~ y; foo -1}"),
+      %q("#{/(?<foo>x)#{1}/ =~ y; foo -1}"), %q("#{/(?<foo>x)#{}/ =~ y; foo -1}"),
+      %q("#{/[(?<foo>x)]/ =~ y; foo -1}"), "\"\#{/\\(?<foo>x/ =~ y; foo -1}\"", %q("#{/(?<Foo>x)/ =~ y; Foo -1}")
+    ].each do |source|
+      assert_equal(RubyVMCompatibility.rubyvm(source), RubyVMCompatibility.arpaka(GeneratedRubyFrontend, source), source)
+    end
+  end
+
+  test "a regexp in parentheses assigns no name" do
+    r = "/(?<foo>x)/"
+    ["(#{r}) =~ y", "((#{r})) =~ y", "(#{r};) =~ y", "(1; #{r}) =~ y", "begin #{r} end =~ y", "(begin #{r} end) =~ y", "f (#{r}) =~ y", "(#{r} =~ y)"].each do |match|
+      names = RubyVM::AbstractSyntaxTree.parse(match).children.first
+      tree = GeneratedRubyFrontend.parse("#{match}; foo -1")
+      assert_instance_of(names.include?(:foo) ? AST::Binary : AST::Call, tree.statements.last, match)
+    end
+  end
+
+  # RubyVM's tree of these has no captures, unlike the normalized tree of Arpaka,
+  # so only the reading of the name is checked.
+  test "a match of a regexp that only contains a named group assigns no name" do
+    sources = [%q("#{(/(?<foo>x)/) =~ y; foo -1}"), %q("#{/(?<foo>x)#{"y"}/ =~ y; foo -1}"), %q("#{/# (?<foo>x)/x =~ y; foo -1}")]
+    sources.each do |source|
+      assert_valid(source)
+      part = GeneratedRubyFrontend.parse(source).statements.first.parts.first
+      assert_instance_of(AST::Call, part.last, source)
+    end
+  end
+
   test "identifiers that are not ASCII are read without warnings" do
     extend CapturedWarnings
     sources = ["あ -1", "é -1", "a.é -1", "_1 -1", "_9 -1", "_10 -1", "_1é -1", "# encoding: binary\né -1"]
