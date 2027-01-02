@@ -32,7 +32,7 @@ module Arpaka
     Frontend = Data.define(:name, :path, :constant, :class_name, :source_files, :options, :checks)
 
     # Frontend names share their position on the command line with commands. `sample`
-    # is the older name of the custom frontend, which is kept until Arpaka 3.0.
+    # names the custom frontend in `arpaka sample generate`.
     RESERVED_NAMES = %w[generate check help plugin version sample].freeze
 
     @frontends = {}

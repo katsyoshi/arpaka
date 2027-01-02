@@ -212,22 +212,21 @@ frontends are not part of this API. Generate or compile a frontend first.
 
 ## Command-line generation
 
-`arpaka generate --source-dir` generates a frontend from a source tree. The files
-in the tree decide which frontend is used; only Ruby is supported so far. An
+`arpaka generate --ruby-source` generates a frontend from a Ruby source tree. An
 output path is required:
 
 ```sh
 RUBY_BOX=1 bundle exec arpaka generate \
-  --source-dir /path/to/ruby \
+  --ruby-source /path/to/ruby \
   --class-name MyLibrary::RubyParser \
   --output lib/my_library/ruby_parser.rb
 ```
 
-A single grammar file does not tell which frontend it needs, so name it. `parse.y`
-does not need the rest of the Ruby source tree:
+`--parse-y` takes a `parse.y` and does not need the rest of the Ruby source tree:
 
 ```sh
-RUBY_BOX=1 bundle exec arpaka ruby generate /path/to/parse.y \
+RUBY_BOX=1 bundle exec arpaka generate \
+  --parse-y /path/to/parse.y \
   --class-name MyRubyParser \
   --output lib/my_library/ruby_parser.rb
 ```
@@ -238,21 +237,47 @@ published after generation succeeds, so a failed generation leaves an existing
 frontend intact. The generated file includes the source profile, generator
 version, and license notices.
 
-The `custom` frontend generates a parser from your own grammar with Ruby actions:
+`arpaka sample generate` generates a parser from your own grammar with Ruby
+actions:
 
 ```sh
+RUBY_BOX=1 bundle exec arpaka sample generate -y /path/to/parser.y \
+  --class-name MyParser \
+  --output lib/my_library/parser.rb
+```
+
+### Experimental commands
+
+The commands that name a frontend (`arpaka ruby` and `arpaka custom`),
+`arpaka check` and `--source-dir` are experimental. They are planned to become
+official in Arpaka 3.0 and may change until then.
+
+`arpaka generate --source-dir` generates a frontend from a source tree. The files
+in the tree decide which frontend is used; only Ruby is supported so far:
+
+```sh
+RUBY_BOX=1 bundle exec arpaka generate \
+  --source-dir /path/to/ruby \
+  --class-name MyLibrary::RubyParser \
+  --output lib/my_library/ruby_parser.rb
+```
+
+A single grammar file does not tell which frontend it needs, so name it:
+
+```sh
+RUBY_BOX=1 bundle exec arpaka ruby generate /path/to/parse.y \
+  --class-name MyRubyParser \
+  --output lib/my_library/ruby_parser.rb
 RUBY_BOX=1 bundle exec arpaka custom generate /path/to/parser.y \
   --class-name MyParser \
   --output lib/my_library/parser.rb
 ```
 
-The forms from before Arpaka 2.3 (`arpaka generate --ruby-source DIR`,
-`arpaka generate --parse-y FILE` and `arpaka sample generate -y FILE`) still work
-and will be removed in Arpaka 3.0.
-
 ## Checking a grammar
 
-`arpaka check` reports problems of a grammar without generating a parser:
+`arpaka check` is experimental. It is planned to become official in Arpaka 3.0
+and may change until then. It reports problems of a grammar without generating a
+parser:
 
 ```sh
 RUBY_BOX=1 bundle exec arpaka ruby check /path/to/parse.y

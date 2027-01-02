@@ -1,4 +1,4 @@
-## [2.3.0]
+## [2.2.1]
 
 - Added commands that name the frontend: `arpaka ruby generate FILE` for `parse.y`
   and `arpaka custom generate FILE` for grammars with Ruby actions.
@@ -10,8 +10,9 @@
   Lrama without generating a parser.
 - Source trees of Ruby 3.3 and 3.4 are compared with the `parse.y` of these releases,
   no longer with that of the development revision.
-- `arpaka generate --ruby-source`, `arpaka generate --parse-y` and
-  `arpaka sample generate` still work and will be removed in Arpaka 3.0.
+- The commands that name a frontend (`arpaka ruby` and `arpaka custom`),
+  `arpaka check` and `--source-dir` are experimental. They are planned to become
+  official in Arpaka 3.0 and may change until then.
 - Generated files now have the permissions that the umask allows, and `--force`
   keeps those of the file it replaces. Generated files had the mode 0644 before.
 - `--help` and `-h` now show the usage even when the source tree or other

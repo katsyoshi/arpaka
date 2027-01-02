@@ -158,7 +158,7 @@ raises `UnsupportedSyntax` when it parses code that uses such a rule.
 
 ```sh
 RUBY_BOX=1 bundle exec arpaka generate \
-  --source-dir /path/to/ruby \
+  --ruby-source /path/to/ruby \
   --class-name MyRubyParser \
   --output lib/my_library/ruby_parser.rb
 ```
@@ -177,27 +177,37 @@ When only `parse.y` is available, Arpaka can generate the same parser without
 the rest of the Ruby source tree:
 
 ```sh
-RUBY_BOX=1 bundle exec arpaka ruby generate /path/to/parse.y \
+RUBY_BOX=1 bundle exec arpaka generate \
+  --parse-y /path/to/parse.y \
   --class-name MyRubyParser \
   --output lib/my_library/ruby_parser.rb
 ```
 
 This mode embeds Arpaka's own copy of the license notices and does not check the
-input against the recorded checksums. Prefer `--source-dir` when the Ruby source
+input against the recorded checksums. Prefer `--ruby-source` when the Ruby source
 tree is available.
 
-The `custom` frontend generates a parser from your own grammar with Ruby actions,
-like `Lrama::Ruby.generate`:
+`arpaka sample generate` generates a parser from your own grammar with Ruby
+actions, like `Lrama::Ruby.generate`:
 
 ```sh
-RUBY_BOX=1 bundle exec arpaka custom generate /path/to/parser.y \
+RUBY_BOX=1 bundle exec arpaka sample generate -y /path/to/parser.y \
   --class-name MyParser \
   --output lib/my_library/parser.rb
 ```
 
-The forms from before Arpaka 2.3 (`arpaka generate --ruby-source DIR`,
-`arpaka generate --parse-y FILE` and `arpaka sample generate -y FILE`) still work
-and will be removed in Arpaka 3.0.
+The commands that name a frontend (`arpaka ruby` and `arpaka custom`),
+`arpaka check` and `--source-dir` are experimental. They are planned to become
+official in Arpaka 3.0 and may change until then.
+
+```sh
+RUBY_BOX=1 bundle exec arpaka ruby generate /path/to/parse.y \
+  --output lib/my_library/ruby_parser.rb
+RUBY_BOX=1 bundle exec arpaka custom generate /path/to/parser.y \
+  --output lib/my_library/parser.rb
+RUBY_BOX=1 bundle exec arpaka generate --source-dir /path/to/ruby \
+  --output lib/my_library/ruby_parser.rb
+```
 
 `arpaka ruby check FILE` and `arpaka custom check FILE` report problems of a grammar,
 such as shift/reduce conflicts and rules without an Action, without generating a
